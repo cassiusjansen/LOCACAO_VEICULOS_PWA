@@ -49,18 +49,23 @@ export function renderPrintPreviewView(container, contractId, initialScope = 'co
 
     container.innerHTML = `
       <div class="space-y-4">
-        <div class="card p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 no-print">
-          <div class="flex flex-wrap items-center gap-2">
-            <button id="btn-print-back" class="btn btn-secondary btn-sm"><i data-lucide="arrow-left" class="w-4 h-4"></i> Voltar</button>
-            <div class="flex flex-wrap gap-1">
-              ${scopes.map((s) => `
-                <button data-scope="${s.id}" class="btn btn-sm ${scope === s.id ? 'btn-primary' : 'btn-secondary'}">${s.label}</button>
-              `).join('')}
+        <div class="card p-4 space-y-3 no-print">
+          <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div class="flex flex-wrap items-center gap-2">
+              <button id="btn-print-back" class="btn btn-secondary btn-sm"><i data-lucide="arrow-left" class="w-4 h-4"></i> Voltar</button>
+              <div class="flex flex-wrap gap-1">
+                ${scopes.map((s) => `
+                  <button data-scope="${s.id}" class="btn btn-sm ${scope === s.id ? 'btn-primary' : 'btn-secondary'}">${s.label}</button>
+                `).join('')}
+              </div>
             </div>
+            <button id="btn-do-print" class="btn btn-primary w-full lg:w-auto">
+              <i data-lucide="printer" class="w-4 h-4"></i> Imprimir / Salvar PDF (A4)
+            </button>
           </div>
-          <button id="btn-do-print" class="btn btn-primary">
-            <i data-lucide="printer" class="w-4 h-4"></i> Imprimir / Salvar PDF (A4)
-          </button>
+          <p class="text-xs" style="color: var(--text-muted);">
+            <strong>Dica para iPhone (iOS):</strong> ao tocar em <em>Imprimir / Salvar PDF</em>, na tela de impressão do iOS toque no ícone de <strong>Compartilhar</strong> (ou faça zoom com dois dedos na miniatura) para salvar em <em>Arquivos</em> ou enviar o PDF no WhatsApp.
+          </p>
         </div>
 
         <div id="print-document" class="print-sheet">

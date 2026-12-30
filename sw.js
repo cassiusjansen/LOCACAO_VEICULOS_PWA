@@ -1,4 +1,4 @@
-const CACHE_NAME = 'locacao-pwa-v1';
+const CACHE_NAME = 'locacao-pwa-v2';
 
 const APP_ASSETS = [
   './',
