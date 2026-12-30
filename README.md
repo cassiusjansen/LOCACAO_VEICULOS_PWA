@@ -15,3 +15,5 @@ Aplicativo web estático (**PWA offline-first**, sem backend e sem banco externo
 3. Em **Build and deployment → Source**, selecione **Deploy from a branch**.
 4. Escolha a branch `main` e a pasta `/ (root)`, depois clique em **Save**.
 5. Aguarde alguns instantes e acesse o link gerado (`https://<seu-usuario>.github.io/<seu-repositorio>/`).
+
+database pass: 87vH3pVyLJdChtkd
