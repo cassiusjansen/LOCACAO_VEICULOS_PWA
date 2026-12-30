@@ -50,7 +50,7 @@ export function renderHistoryView(container, { onNew, onPrint, onReturn, onEditD
           ` : filtered.map((c) => {
             const total = (c.veiculos || []).reduce((a, v) => a + parseNumber(v.aluguel), 0);
             const placas = (c.veiculos || []).map((v) => v.placa || v.marcaModelo).filter(Boolean).join(', ');
-            const isDevolvido = Boolean(c.devolucao);
+            const isDevolvido = Object.keys(c.devolucoes || {}).length > 0;
             return `
               <div class="card p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                 <div class="space-y-1.5 min-w-0">
@@ -119,7 +119,7 @@ export function renderHistoryView(container, { onNew, onPrint, onReturn, onEditD
         const clone = JSON.parse(JSON.stringify(orig));
         clone.id = fresh.id;
         clone.numero = fresh.numero;
-        clone.devolucao = null;
+        clone.devolucoes = {};
         clone.status = 'rascunho';
         store.saveDraft(clone);
         showToast(`Contrato duplicado como ${clone.numero}!`, 'success');

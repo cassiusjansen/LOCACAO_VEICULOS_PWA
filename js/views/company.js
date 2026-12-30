@@ -5,9 +5,13 @@ import { store } from '../store.js';
 import { escapeHtml, refreshIcons, showToast, showModal } from '../utils.js';
 
 export function renderCompanyView(container, { onSaved }) {
-  const { company, defaults } = store.getState();
+  const { company, defaults, lastBackupAt } = store.getState();
   const anoAtual = String(new Date().getFullYear());
   const seqAtual = defaults.seqPorAno?.[anoAtual] || 0;
+  const daysSinceBackup = lastBackupAt
+    ? Math.floor((Date.now() - new Date(lastBackupAt).getTime()) / (1000 * 60 * 60 * 24))
+    : null;
+  const backupStale = daysSinceBackup !== null && daysSinceBackup >= 30;
 
   container.innerHTML = `
     <div class="space-y-6">
@@ -192,9 +196,19 @@ export function renderCompanyView(container, { onSaved }) {
             </div>
             <div>
               <label class="field-label">Último nº sequencial (${anoAtual})</label>
-              <input name="seqAnoAtual" type="number" min="0" class="input-field tabular-nums" value="${seqAtual}" />
+              <input name="seqAnoAtual" type="number" min="0" inputmode="numeric" class="input-field tabular-nums" value="${seqAtual}" />
+            </div>
+            <div class="sm:col-span-2 lg:col-span-4">
+              <label class="field-label">Vistoriadores padrão (separados por vírgula — sugestão na vistoria)</label>
+              <input name="vistoriadores" class="input-field" value="${escapeHtml(defaults.vistoriadores || '')}" placeholder="Ex.: João Silva, Maria Souza" />
             </div>
           </div>
+          ${backupStale ? `
+            <p class="text-xs font-semibold" style="color: var(--warning);">
+              <i data-lucide="alert-triangle" class="w-4 h-4 inline mr-1"></i>
+              Seu último backup JSON foi há ${daysSinceBackup} dias. Recomendamos exportar um novo backup.
+            </p>
+          ` : ''}
         </section>
 
         <div class="flex justify-end">
@@ -276,6 +290,7 @@ export function renderCompanyView(container, { onSaved }) {
       lavagemEspecial: Number(get('lavagemEspecial')) || 0,
       copiaChave: Number(get('copiaChave')) || 0,
       litroCombustivel: Number(get('litroCombustivel')) || 0,
+      vistoriadores: get('vistoriadores'),
       seqPorAno: { ...(defaults.seqPorAno || {}), [anoAtual]: seqNum }
     };
 

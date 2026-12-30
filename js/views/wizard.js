@@ -1,7 +1,8 @@
 // ============================================================================
-// View: 5-Step Contract & Delivery Inspection Wizard (Auto-saved Draft)
+// View: 5-Step Contract & Delivery Inspection Wizard (Schema v2, Multi-Vehicle)
+// Order: 1. Partes -> 2. Veículo(s) -> 3. Condições -> 4. Condutores -> 5. Vistoria
 // ============================================================================
-import { store, createDefaultInspection } from '../store.js';
+import { store, createDefaultInspection, syncVehicleToInspection } from '../store.js';
 import {
   escapeHtml,
   parseNumber,
@@ -21,12 +22,12 @@ import {
   VISTORIA_MIDIA_ITEMS,
   CODIGOS_AVARIA
 } from '../templates/contrato-texto.js';
-import { renderDamageMapSVG, bindDamageMapEvents } from '../components/damage-map.js';
+import { renderDamageMapSVG, bindDamageMapEvents, updateDamageMapMarkers } from '../components/damage-map.js';
 
 const STEPS = [
   { id: 1, label: '1. Partes', icon: 'users' },
-  { id: 2, label: '2. Condições', icon: 'banknote' },
-  { id: 3, label: '3. Veículo(s)', icon: 'car' },
+  { id: 2, label: '2. Veículo(s)', icon: 'car' },
+  { id: 3, label: '3. Condições', icon: 'banknote' },
   { id: 4, label: '4. Condutores', icon: 'id-card' },
   { id: 5, label: '5. Vistoria', icon: 'clipboard-check' }
 ];
@@ -34,7 +35,8 @@ const STEPS = [
 export function renderWizardView(container, { onFinishAndPrint }) {
   let currentStep = 1;
   let draft = store.getDraft();
-  if (!draft.vistoria) draft.vistoria = createDefaultInspection();
+  if (!draft.vistorias) draft.vistorias = {};
+  let activeVehIdx = 0;
 
   const saveDraft = () => store.saveDraft(draft);
 
@@ -47,12 +49,23 @@ export function renderWizardView(container, { onFinishAndPrint }) {
     return (f.estadoCivil === 'Casado(a)' && f.regimeBens !== 'Separação absoluta') || Boolean(f.uniaoEstavel);
   };
 
+  const getActiveInspection = () => {
+    if (activeVehIdx >= (draft.veiculos?.length || 0)) activeVehIdx = 0;
+    const veh = draft.veiculos[activeVehIdx] || null;
+    const key = veh?.uid || 'default';
+    if (!draft.vistorias[key]) {
+      draft.vistorias[key] = createDefaultInspection(veh || {}, draft.condutores?.[0] || {});
+    } else if (veh) {
+      syncVehicleToInspection(veh, draft.vistorias[key]);
+    }
+    return { key, veh: veh || {}, vist: draft.vistorias[key] };
+  };
+
   const render = () => {
-    const { fleet, clients } = store.getState();
+    const { fleet, clients, defaults } = store.getState();
 
     container.innerHTML = `
       <div class="space-y-5">
-        <!-- Top Bar -->
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h2 class="text-xl font-bold tracking-tight">Assistente de Contrato &amp; Vistoria</h2>
@@ -83,10 +96,10 @@ export function renderWizardView(container, { onFinishAndPrint }) {
         <!-- Step Body -->
         <div id="wizard-step-body">
           ${currentStep === 1 ? renderStep1(draft, clients, needsConjuge()) : ''}
-          ${currentStep === 2 ? renderStep2(draft, totalAluguel()) : ''}
-          ${currentStep === 3 ? renderStep3(draft, fleet, totalAluguel()) : ''}
-          ${currentStep === 4 ? renderStep4(draft) : ''}
-          ${currentStep === 5 ? renderStep5(draft) : ''}
+          ${currentStep === 2 ? renderStep2Vehicles(draft, fleet, totalAluguel()) : ''}
+          ${currentStep === 3 ? renderStep3Conditions(draft, totalAluguel()) : ''}
+          ${currentStep === 4 ? renderStep4Drivers(draft) : ''}
+          ${currentStep === 5 ? renderStep5Inspection(draft, activeVehIdx, getActiveInspection(), defaults) : ''}
         </div>
 
         <!-- Step Footer Navigation -->
@@ -112,22 +125,38 @@ export function renderWizardView(container, { onFinishAndPrint }) {
     refreshIcons();
     bindCommonEvents();
     if (currentStep === 1) bindStep1Events();
-    if (currentStep === 2) bindStep2Events();
-    if (currentStep === 3) bindStep3Events();
-    if (currentStep === 4) bindStep4Events();
-    if (currentStep === 5) bindStep5Events();
+    if (currentStep === 2) bindStep2VehiclesEvents();
+    if (currentStep === 3) bindStep3ConditionsEvents();
+    if (currentStep === 4) bindStep4DriversEvents();
+    if (currentStep === 5) bindStep5InspectionEvents();
+  };
+
+  const doSaveAndPrint = () => {
+    const saved = store.saveContract(draft);
+    showToast(`Contrato ${saved.numero} salvo no histórico!`, 'success');
+    if (typeof onFinishAndPrint === 'function') onFinishAndPrint(saved.id);
   };
 
   const finishAndPrint = () => {
-    if (!draft.locataria?.nome) {
+    if (!draft.locataria?.nome?.trim()) {
       showToast('Informe o nome ou razão social da Locatária(o) na etapa 1.', 'warning');
       currentStep = 1;
       render();
       return;
     }
-    const saved = store.saveContract(draft);
-    showToast(`Contrato ${saved.numero} salvo no histórico!`, 'success');
-    if (typeof onFinishAndPrint === 'function') onFinishAndPrint(saved.id);
+    const missing = [];
+    if (!draft.veiculos?.length) missing.push('nenhum veículo');
+    if (!draft.condutores?.length) missing.push('nenhum condutor autorizado');
+    if (missing.length > 0) {
+      showModal({
+        title: 'Contrato incompleto',
+        body: `Você ainda não adicionou ${missing.join(' nem ')}. Deseja salvar e gerar o PDF assim mesmo (ex.: como modelo)?`,
+        confirmText: 'Salvar mesmo assim',
+        onConfirm: doSaveAndPrint
+      });
+      return;
+    }
+    doSaveAndPrint();
   };
 
   const bindCommonEvents = () => {
@@ -167,6 +196,7 @@ export function renderWizardView(container, { onFinishAndPrint }) {
         onConfirm: () => {
           draft = store.resetDraft();
           currentStep = 1;
+          activeVehIdx = 0;
           showToast('Novo rascunho iniciado.', 'info');
           render();
         }
@@ -174,7 +204,7 @@ export function renderWizardView(container, { onFinishAndPrint }) {
     });
   };
 
-  // ---------------- STEP 1 EVENTS ----------------
+  // ---------------- STEP 1 EVENTS (PARTES) ----------------
   const bindStep1Events = () => {
     const bindInput = (sel, setter) => {
       container.querySelector(sel)?.addEventListener('input', (e) => {
@@ -192,6 +222,8 @@ export function renderWizardView(container, { onFinishAndPrint }) {
     container.querySelector('#f-tipoAssinatura')?.addEventListener('change', (e) => {
       draft.tipoAssinatura = e.target.value;
       saveDraft();
+      const viasWrap = container.querySelector('#wrap-numVias');
+      if (viasWrap) viasWrap.classList.toggle('hidden', draft.tipoAssinatura === 'Eletrônica');
     });
 
     container.querySelector('#sel-saved-client')?.addEventListener('change', (e) => {
@@ -233,7 +265,7 @@ export function renderWizardView(container, { onFinishAndPrint }) {
       render();
     });
 
-    ['nome', 'cpfRg', 'regimeBens', 'enderecoEmailWhatsapp', 'conjugeNome', 'conjugeCpf']
+    ['nome', 'cpf', 'rg', 'enderecoEmailWhatsapp', 'conjugeNome', 'conjugeCpf']
       .forEach((k) => bindInput(`#fia-${k}`, (v) => { draft.fiador[k] = v; }));
 
     container.querySelector('#fia-estadoCivil')?.addEventListener('change', (e) => {
@@ -255,45 +287,8 @@ export function renderWizardView(container, { onFinishAndPrint }) {
     });
   };
 
-  // ---------------- STEP 2 EVENTS ----------------
-  const bindStep2Events = () => {
-    const c = draft.condicoes;
-    const bindC = (id, key, rerender = false) => {
-      const el = container.querySelector(`#${id}`);
-      if (!el) return;
-      const evt = el.tagName === 'SELECT' || el.type === 'checkbox' ? 'change' : 'input';
-      el.addEventListener(evt, (e) => {
-        c[key] = el.type === 'checkbox' ? e.target.checked : e.target.value;
-        saveDraft();
-        if (rerender) render();
-      });
-    };
-
-    bindC('c-prazoMeses', 'prazoMeses');
-    bindC('c-dataInicio', 'dataInicio');
-    bindC('c-periodicidade', 'periodicidade', true);
-    bindC('c-diaVencimento', 'diaVencimento');
-    bindC('c-tipoVencimento', 'tipoVencimento');
-    bindC('c-formaPagamento', 'formaPagamento');
-    bindC('c-caucaoValor', 'caucaoValor');
-    bindC('c-caucaoData', 'caucaoData');
-    bindC('c-franquiaKm', 'franquiaKm');
-    bindC('c-kmLivre', 'kmLivre', true);
-    bindC('c-kmExcedente', 'kmExcedente');
-    bindC('c-responsavelSeguro', 'responsavelSeguro');
-    bindC('c-destinacao', 'destinacao');
-    bindC('c-atividadePlataformas', 'atividadePlataformas');
-    bindC('c-areaCirculacao', 'areaCirculacao');
-    bindC('c-taxaAdm', 'taxaAdm');
-    bindC('c-multaAntecipada', 'multaAntecipada');
-    bindC('c-lavagemEspecial', 'lavagemEspecial');
-    bindC('c-copiaChave', 'copiaChave');
-    bindC('c-litroCombustivel', 'litroCombustivel');
-    bindC('c-diariaPosNotificacao', 'diariaPosNotificacao', true);
-  };
-
-  // ---------------- STEP 3 EVENTS ----------------
-  const bindStep3Events = () => {
+  // ---------------- STEP 2 EVENTS (VEÍCULOS) ----------------
+  const bindStep2VehiclesEvents = () => {
     container.querySelector('#btn-add-fleet-veh')?.addEventListener('click', () => {
       const sel = container.querySelector('#sel-fleet-veh');
       const v = store.getState().fleet.find((x) => x.id === sel?.value);
@@ -301,13 +296,14 @@ export function renderWizardView(container, { onFinishAndPrint }) {
         showToast('Selecione um veículo da frota.', 'warning');
         return;
       }
-      draft.veiculos.push({
-        uid: uid('cv'),
+      const cvUid = uid('cv');
+      const cv = {
+        uid: cvUid,
         fleetId: v.id,
         marcaModelo: v.marcaModelo,
         anoFabMod: v.anoFabMod,
         cor: v.cor,
-        combustivel: v.combustivel,
+        combustivel: v.combustivel || 'Flex',
         placa: v.placa,
         renavam: v.renavam,
         chassi: v.chassi,
@@ -325,24 +321,27 @@ export function renderWizardView(container, { onFinishAndPrint }) {
         coberturasTerceiros: v.coberturasTerceiros,
         appInfo: v.appInfo,
         participacaoObrigatoria: v.participacaoObrigatoria,
-        rastreador: v.rastreador,
-        bloqueador: v.bloqueador,
-        cameraVeicular: v.cameraVeicular,
-        kitGnv: v.kitGnv,
-        gnvCsvValidade: v.gnvCsvValidade,
-        gnvRetesteCilindro: v.gnvRetesteCilindro,
-        ultimaRevisao: v.ultimaRevisao,
-        proximaRevisao: v.proximaRevisao,
-        veiculoSubstituto: v.veiculoSubstituto,
+        rastreador: Boolean(v.rastreador),
+        bloqueador: Boolean(v.bloqueador),
+        cameraVeicular: Boolean(v.cameraVeicular),
+        kitGnv: Boolean(v.kitGnv),
+        gnvCsvValidade: v.gnvCsvValidade || '',
+        gnvRetesteCilindro: v.gnvRetesteCilindro || '',
+        ultimaRevisao: v.ultimaRevisao || '',
+        proximaRevisao: v.proximaRevisao || '',
+        veiculoSubstituto: v.veiculoSubstituto || '',
         observacoes: ''
-      });
+      };
+      draft.veiculos.push(cv);
+      draft.vistorias[cvUid] = createDefaultInspection(cv, draft.condutores?.[0] || {});
       saveDraft();
       render();
     });
 
     container.querySelector('#btn-add-blank-veh')?.addEventListener('click', () => {
-      draft.veiculos.push({
-        uid: uid('cv'),
+      const cvUid = uid('cv');
+      const cv = {
+        uid: cvUid,
         marcaModelo: '',
         anoFabMod: '',
         cor: '',
@@ -366,9 +365,17 @@ export function renderWizardView(container, { onFinishAndPrint }) {
         participacaoObrigatoria: '',
         rastreador: false,
         bloqueador: false,
+        cameraVeicular: false,
+        kitGnv: false,
+        gnvCsvValidade: '',
+        gnvRetesteCilindro: '',
+        ultimaRevisao: '',
+        proximaRevisao: '',
         veiculoSubstituto: '',
         observacoes: ''
-      });
+      };
+      draft.veiculos.push(cv);
+      draft.vistorias[cvUid] = createDefaultInspection(cv, draft.condutores?.[0] || {});
       saveDraft();
       render();
     });
@@ -376,36 +383,117 @@ export function renderWizardView(container, { onFinishAndPrint }) {
     container.querySelectorAll('[data-rem-cv]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const idx = Number(btn.dataset.remCv);
-        draft.veiculos.splice(idx, 1);
+        const removed = draft.veiculos.splice(idx, 1)[0];
+        if (removed?.uid && draft.vistorias[removed.uid]) {
+          delete draft.vistorias[removed.uid];
+        }
         saveDraft();
         render();
       });
     });
 
     container.querySelectorAll('[data-cv-field]').forEach((el) => {
-      el.addEventListener('input', (e) => {
+      const evt = el.type === 'checkbox' || el.tagName === 'SELECT' ? 'change' : 'input';
+      el.addEventListener(evt, (e) => {
         const idx = Number(el.dataset.cvIdx);
         const field = el.dataset.cvField;
-        if (draft.veiculos[idx]) {
-          draft.veiculos[idx][field] = e.target.value;
-          saveDraft();
-          if (field === 'aluguel') {
-            const sumEl = container.querySelector('#total-aluguel-display');
-            const extEl = container.querySelector('#total-extenso-display');
-            const tot = totalAluguel();
-            if (sumEl) sumEl.textContent = formatCurrencyBRL(tot);
-            if (extEl) extEl.textContent = valorPorExtenso(tot);
-          }
+        const cv = draft.veiculos[idx];
+        if (!cv) return;
+        cv[field] = el.type === 'checkbox' ? e.target.checked : e.target.value;
+        // Keep kmEntrega & hodometroKm synchronized
+        if (field === 'kmEntrega' && draft.vistorias[cv.uid]) {
+          draft.vistorias[cv.uid].hodometroKm = cv.kmEntrega;
+        }
+        saveDraft();
+        if (field === 'aluguel') {
+          const sumEl = container.querySelector('#total-aluguel-display');
+          const extEl = container.querySelector('#total-extenso-display');
+          const tot = totalAluguel();
+          if (sumEl) sumEl.textContent = formatCurrencyBRL(tot);
+          if (extEl) extEl.textContent = valorPorExtenso(tot);
         }
       });
     });
   };
 
-  // ---------------- STEP 4 EVENTS ----------------
-  const bindStep4Events = () => {
+  // ---------------- STEP 3 EVENTS (CONDIÇÕES) ----------------
+  const bindStep3ConditionsEvents = () => {
+    const c = draft.condicoes;
+
+    const updateDiariaAlertDOM = () => {
+      const msgEl = container.querySelector('#diaria-alerta-msg');
+      if (!msgEl) return;
+      const tot = totalAluguel();
+      const diariaProp = calcDiariaProporcional(tot, c.periodicidade);
+      const limite2x = diariaProp * 2;
+      const diariaInformada = parseNumber(c.diariaPosNotificacao);
+      const excede2x = diariaProp > 0 && diariaInformada > limite2x + 0.001;
+      if (diariaProp <= 0) {
+        msgEl.innerHTML = 'Adicione um veículo na Etapa 2 para calcular a diária proporcional.';
+        msgEl.style.color = 'var(--text-muted)';
+        return;
+      }
+      msgEl.style.color = excede2x ? 'var(--danger)' : 'var(--text-muted)';
+      msgEl.innerHTML = `Diária proporcional: ${formatCurrencyBRL(diariaProp)} • Limite 2×: ${formatCurrencyBRL(limite2x)}${excede2x ? ' <strong>⚠ Excede o dobro da diária proporcional (Cl. 16.4)!</strong>' : ''}`;
+    };
+
+    const bindC = (id, key, onChangeExtra) => {
+      const el = container.querySelector(`#${id}`);
+      if (!el) return;
+      const evt = el.tagName === 'SELECT' || el.type === 'checkbox' ? 'change' : 'input';
+      el.addEventListener(evt, (e) => {
+        c[key] = el.type === 'checkbox' ? e.target.checked : e.target.value;
+        saveDraft();
+        if (typeof onChangeExtra === 'function') onChangeExtra();
+      });
+    };
+
+    bindC('c-prazoMeses', 'prazoMeses');
+    bindC('c-dataInicio', 'dataInicio');
+    bindC('c-periodicidade', 'periodicidade', updateDiariaAlertDOM);
+    bindC('c-diaVencimento', 'diaVencimento');
+    bindC('c-tipoVencimento', 'tipoVencimento');
+    bindC('c-formaPagamento', 'formaPagamento');
+    bindC('c-caucaoValor', 'caucaoValor');
+    bindC('c-caucaoData', 'caucaoData');
+    bindC('c-franquiaKm', 'franquiaKm');
+    bindC('c-kmLivre', 'kmLivre', () => {
+      const fk = container.querySelector('#c-franquiaKm');
+      const ke = container.querySelector('#c-kmExcedente');
+      if (fk) fk.disabled = Boolean(c.kmLivre);
+      if (ke) ke.disabled = Boolean(c.kmLivre);
+    });
+    bindC('c-kmExcedente', 'kmExcedente');
+    bindC('c-responsavelSeguro', 'responsavelSeguro');
+    bindC('c-destinacao', 'destinacao');
+    bindC('c-atividadePlataformas', 'atividadePlataformas');
+    bindC('c-areaCirculacao', 'areaCirculacao');
+    bindC('c-taxaAdm', 'taxaAdm');
+    bindC('c-multaAntecipada', 'multaAntecipada');
+    bindC('c-idadeMinima', 'idadeMinima');
+    bindC('c-tempoCnhAnos', 'tempoCnhAnos');
+    bindC('c-prazoManutencaoDias', 'prazoManutencaoDias');
+    bindC('c-lavagemEspecial', 'lavagemEspecial');
+    bindC('c-copiaChave', 'copiaChave');
+    bindC('c-litroCombustivel', 'litroCombustivel');
+    bindC('c-diariaPosNotificacao', 'diariaPosNotificacao', updateDiariaAlertDOM);
+  };
+
+  // ---------------- STEP 4 EVENTS (CONDUTORES) ----------------
+  const bindStep4DriversEvents = () => {
     container.querySelector('#btn-copy-locataria')?.addEventListener('click', () => {
-      if (!draft.locataria.nome) {
+      if (!draft.locataria.nome?.trim()) {
         showToast('Preencha os dados da Locatária na etapa 1 primeiro.', 'warning');
+        return;
+      }
+      const norm = (s) => String(s || '').trim().toLowerCase();
+      const exists = draft.condutores.some(
+        (d) =>
+          (draft.locataria.cpfCnpj && norm(d.cpf) === norm(draft.locataria.cpfCnpj)) ||
+          norm(d.nome) === norm(draft.locataria.nome)
+      );
+      if (exists) {
+        showToast('A Locatária já está incluída na lista de condutores.', 'warning');
         return;
       }
       draft.condutores.push({
@@ -463,41 +551,79 @@ export function renderWizardView(container, { onFinishAndPrint }) {
     });
   };
 
-  // ---------------- STEP 5 EVENTS (VISTORIA 12 SEÇÕES) ----------------
-  const bindStep5Events = () => {
-    const v = draft.vistoria;
+  // ---------------- STEP 5 EVENTS (VISTORIA SEM FLICKER) ----------------
+  const bindStep5InspectionEvents = () => {
+    const { veh, vist: v } = getActiveInspection();
+
+    // Multi-vehicle tabs
+    container.querySelectorAll('[data-vist-veh-idx]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        activeVehIdx = Number(btn.dataset.vistVehIdx);
+        render();
+      });
+    });
 
     // Simple fields
     container.querySelectorAll('[data-v-field]').forEach((el) => {
       const evt = el.tagName === 'SELECT' ? 'change' : 'input';
       el.addEventListener(evt, (e) => {
-        v[el.dataset.vField] = e.target.value;
+        const field = el.dataset.vField;
+        v[field] = e.target.value;
+        if (field === 'hodometroKm' && veh && veh.uid) {
+          veh.kmEntrega = e.target.value;
+        }
         saveDraft();
-        if (el.dataset.vField === 'luzesAlerta' || el.dataset.vField === 'kitGnv') render();
+        if (field === 'luzesAlerta') {
+          const wrap = container.querySelector('#wrap-luzesAlertaDesc');
+          if (wrap) wrap.classList.toggle('hidden', v.luzesAlerta !== 'acesa(s)');
+        }
+        if (field === 'kitGnv') {
+          const wrap = container.querySelector('#wrap-vist-gnv');
+          if (wrap) wrap.classList.toggle('hidden', v.kitGnv !== 'Sim');
+        }
       });
     });
 
-    // Fuel selector
+    // Fuel selector (in-place DOM update)
     container.querySelectorAll('[data-fuel-btn]').forEach((btn) => {
       btn.addEventListener('click', () => {
         v.combustivel = btn.dataset.fuelBtn;
         saveDraft();
-        render();
+        container.querySelectorAll('[data-fuel-btn]').forEach((b) => {
+          b.classList.toggle('active-neutral', b.dataset.fuelBtn === v.combustivel);
+        });
       });
     });
 
-    // Section 3: Docs & Accessories
+    // Section 3: Docs & Accessories (in-place DOM update)
+    const updateDocRowDOM = (key, val) => {
+      container.querySelectorAll(`[data-doc-key="${key}"]`).forEach((b) => {
+        b.classList.remove('active-good', 'active-bad');
+        if (b.dataset.docVal === val) {
+          b.classList.add(val === 'Sim' ? 'active-good' : 'active-bad');
+        }
+      });
+      if (key === 'tapetes') {
+        const qtyInp = container.querySelector('#v-tapetesQtd');
+        if (qtyInp) qtyInp.classList.toggle('hidden', val !== 'Sim');
+      }
+    };
+
     container.querySelector('#btn-all-docs-sim')?.addEventListener('click', () => {
-      VISTORIA_DOCS_ITEMS.forEach((it) => { v.docsAcessorios[it.key] = 'Sim'; });
+      VISTORIA_DOCS_ITEMS.forEach((it) => {
+        v.docsAcessorios[it.key] = 'Sim';
+        updateDocRowDOM(it.key, 'Sim');
+      });
       saveDraft();
-      render();
     });
 
     container.querySelectorAll('[data-doc-key]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        v.docsAcessorios[btn.dataset.docKey] = btn.dataset.docVal;
+        const key = btn.dataset.docKey;
+        const val = btn.dataset.docVal;
+        v.docsAcessorios[key] = val;
         saveDraft();
-        render();
+        updateDocRowDOM(key, val);
       });
     });
 
@@ -506,14 +632,31 @@ export function renderWizardView(container, { onFinishAndPrint }) {
       saveDraft();
     });
 
-    // Sections 4, 6, 7: Status checklists (Bom/Regular/Avariado/N/A)
+    // Sections 4, 6, 7: Status checklists (in-place DOM update)
+    const statusClsMap = { Bom: 'active-good', Regular: 'active-warn', Avariado: 'active-bad', 'N/A': 'active-neutral' };
+
+    const updateChecklistRowDOM = (groupKey, item, val) => {
+      const row = container.querySelector(`[data-chk-row="${groupKey}::${CSS.escape(item)}"]`);
+      if (!row) return;
+      row.querySelectorAll('[data-chk-val]').forEach((b) => {
+        b.classList.remove('active-good', 'active-warn', 'active-bad', 'active-neutral');
+        if (b.dataset.chkVal === val && statusClsMap[val]) {
+          b.classList.add(statusClsMap[val]);
+        }
+      });
+      const obsInp = row.querySelector('[data-chk-obs-item]');
+      if (obsInp) {
+        obsInp.classList.toggle('hidden', val !== 'Regular' && val !== 'Avariado');
+      }
+    };
+
     const bindChecklistGroup = (groupKey, itemsList, allBtnId) => {
       container.querySelector(`#${allBtnId}`)?.addEventListener('click', () => {
         itemsList.forEach((label) => {
           v[groupKey][label] = { ...(v[groupKey][label] || {}), status: 'Bom' };
+          updateChecklistRowDOM(groupKey, label, 'Bom');
         });
         saveDraft();
-        render();
       });
 
       container.querySelectorAll(`[data-chk-group="${groupKey}"]`).forEach((btn) => {
@@ -522,7 +665,7 @@ export function renderWizardView(container, { onFinishAndPrint }) {
           const val = btn.dataset.chkVal;
           v[groupKey][item] = { ...(v[groupKey][item] || {}), status: val };
           saveDraft();
-          render();
+          updateChecklistRowDOM(groupKey, item, val);
         });
       });
 
@@ -551,7 +694,7 @@ export function renderWizardView(container, { onFinishAndPrint }) {
             const alertEl = container.querySelector(`#twi-alert-${idx}`);
             const sulcoNum = parseNumber(e.target.value);
             if (alertEl) {
-              const isLow = e.target.value !== '' && sulcoNum <= 1.6;
+              const isLow = e.target.value.trim() !== '' && sulcoNum <= 1.6;
               alertEl.classList.toggle('hidden', !isLow);
             }
           }
@@ -559,37 +702,49 @@ export function renderWizardView(container, { onFinishAndPrint }) {
       });
     });
 
-    // Section 9: Interactive Damage Map SVG
+    // Section 9: Interactive Damage Map SVG (in-place markers & list update)
     const svgEl = container.querySelector('#damage-map-svg');
+    const avariasListEl = container.querySelector('#avarias-list-container');
+
+    const renderAvariasListOnly = () => {
+      if (!avariasListEl) return;
+      avariasListEl.innerHTML = buildAvariasListHTML(v.avariasMapa);
+      refreshIcons();
+
+      avariasListEl.querySelectorAll('[data-avaria-field]').forEach((el) => {
+        const evt = el.tagName === 'SELECT' ? 'change' : 'input';
+        el.addEventListener(evt, (e) => {
+          const idx = Number(el.dataset.avariaIdx);
+          const field = el.dataset.avariaField;
+          if (v.avariasMapa[idx]) {
+            v.avariasMapa[idx][field] = e.target.value;
+            saveDraft();
+          }
+        });
+      });
+
+      avariasListEl.querySelectorAll('[data-del-avaria]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          v.avariasMapa.splice(Number(btn.dataset.delAvaria), 1);
+          saveDraft();
+          updateDamageMapMarkers(svgEl, v.avariasMapa, true);
+          renderAvariasListOnly();
+        });
+      });
+    };
+
+    renderAvariasListOnly();
+
     bindDamageMapEvents(svgEl, v.avariasMapa, {
       onAdd: (marker) => {
         v.avariasMapa.push(marker);
         saveDraft();
-        render();
+        updateDamageMapMarkers(svgEl, v.avariasMapa, true);
+        renderAvariasListOnly();
       },
       onMove: () => {
         saveDraft();
       }
-    });
-
-    container.querySelectorAll('[data-avaria-field]').forEach((el) => {
-      const evt = el.tagName === 'SELECT' ? 'change' : 'input';
-      el.addEventListener(evt, (e) => {
-        const idx = Number(el.dataset.avariaIdx);
-        const field = el.dataset.avariaField;
-        if (v.avariasMapa[idx]) {
-          v.avariasMapa[idx][field] = e.target.value;
-          saveDraft();
-        }
-      });
-    });
-
-    container.querySelectorAll('[data-del-avaria]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        v.avariasMapa.splice(Number(btn.dataset.delAvaria), 1);
-        saveDraft();
-        render();
-      });
     });
 
     // Section 10: Photo/Video checklist
@@ -620,11 +775,13 @@ export function renderWizardView(container, { onFinishAndPrint }) {
 function renderStep1(draft, clients, showConjuge) {
   const l = draft.locataria;
   const f = draft.fiador;
+  const isEletronica = draft.tipoAssinatura === 'Eletrônica';
+
   return `
     <div class="space-y-5">
       <section class="card p-5 space-y-4">
         <h3 class="font-bold text-base">Identificação do Contrato</h3>
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           <div>
             <label class="field-label">Nº do Contrato</label>
             <input id="f-numero" class="input-field tabular-nums" value="${escapeHtml(draft.numero)}" />
@@ -632,17 +789,21 @@ function renderStep1(draft, clients, showConjuge) {
           <div>
             <label class="field-label">Tipo de Assinatura (Cl. 22.8)</label>
             <select id="f-tipoAssinatura" class="select-field">
-              <option value="Eletrônica" ${draft.tipoAssinatura === 'Eletrônica' ? 'selected' : ''}>Eletrônica (sem testemunhas)</option>
-              <option value="Física" ${draft.tipoAssinatura === 'Física' ? 'selected' : ''}>Física (com testemunhas)</option>
+              <option value="Eletrônica" ${isEletronica ? 'selected' : ''}>Eletrônica (sem testemunhas)</option>
+              <option value="Física" ${!isEletronica ? 'selected' : ''}>Física (com testemunhas)</option>
             </select>
           </div>
-          <div>
+          <div id="wrap-numVias" class="${isEletronica ? 'hidden' : ''}">
             <label class="field-label">Nº de Vias</label>
-            <input id="f-numVias" type="number" min="1" class="input-field tabular-nums" value="${escapeHtml(draft.numVias)}" />
+            <input id="f-numVias" type="number" min="1" inputmode="numeric" class="input-field tabular-nums" value="${escapeHtml(draft.numVias)}" />
           </div>
           <div>
             <label class="field-label">Cidade/UF de Emissão</label>
             <input id="f-cidadeUf" class="input-field" value="${escapeHtml(draft.cidadeUf)}" placeholder="Ex.: São Paulo/SP" />
+          </div>
+          <div>
+            <label class="field-label">Foro (Comarca — Cl. 23.1)</label>
+            <input id="f-foro" class="input-field" value="${escapeHtml(draft.foro)}" placeholder="Ex.: São Paulo/SP" />
           </div>
           <div>
             <label class="field-label">Data de Assinatura</label>
@@ -726,13 +887,17 @@ function renderStep1(draft, clients, showConjuge) {
 
         ${draft.temFiador ? `
           <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            <div class="sm:col-span-2">
+            <div class="sm:col-span-2 lg:col-span-3">
               <label class="field-label">Nome completo do fiador</label>
               <input id="fia-nome" class="input-field" value="${escapeHtml(f.nome)}" />
             </div>
             <div>
-              <label class="field-label">CPF e RG</label>
-              <input id="fia-cpfRg" class="input-field tabular-nums" value="${escapeHtml(f.cpfRg)}" />
+              <label class="field-label">CPF do fiador</label>
+              <input id="fia-cpf" class="input-field tabular-nums" value="${escapeHtml(f.cpf)}" />
+            </div>
+            <div>
+              <label class="field-label">RG do fiador</label>
+              <input id="fia-rg" class="input-field tabular-nums" value="${escapeHtml(f.rg)}" />
             </div>
             <div>
               <label class="field-label">Estado civil</label>
@@ -787,7 +952,173 @@ function renderStep1(draft, clients, showConjuge) {
   `;
 }
 
-function renderStep2(draft, totalAluguel) {
+function renderStep2Vehicles(draft, fleet, totalAluguel) {
+  const combustiveis = ['Flex', 'Gasolina', 'Etanol', 'Diesel', 'Híbrido', 'Elétrico'];
+  return `
+    <div class="space-y-5">
+      <div class="card p-5 space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h3 class="font-bold text-base">Veículo(s) do Contrato (Anexo I)</h3>
+            <p class="text-xs" style="color: var(--text-muted);">Selecione 1 ou mais veículos da frota. Uma folha do Anexo I e uma Ficha de Vistoria serão geradas por veículo.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <select id="sel-fleet-veh" class="select-field w-auto text-sm">
+              <option value="">Escolher da frota...</option>
+              ${fleet.map((v) => `<option value="${v.id}">${escapeHtml(v.marcaModelo)} — ${escapeHtml(v.placa)}</option>`).join('')}
+            </select>
+            <button id="btn-add-fleet-veh" type="button" class="btn btn-primary btn-sm"><i data-lucide="plus" class="w-4 h-4"></i> Adicionar</button>
+            <button id="btn-add-blank-veh" type="button" class="btn btn-secondary btn-sm">Manual</button>
+          </div>
+        </div>
+
+        <div class="card-elevated p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <span class="text-xs uppercase font-semibold" style="color: var(--text-muted);">Aluguel Periódico Total (${draft.veiculos.length} veículo(s))</span>
+            <p id="total-aluguel-display" class="text-2xl font-bold tabular-nums" style="color: var(--accent);">${formatCurrencyBRL(totalAluguel)}</p>
+          </div>
+          <div class="text-sm italic" style="color: var(--text-secondary);">
+            (<span id="total-extenso-display">${escapeHtml(valorPorExtenso(totalAluguel))}</span>)
+          </div>
+        </div>
+      </div>
+
+      ${draft.veiculos.length === 0 ? `
+        <div class="card p-8 text-center" style="color: var(--text-muted);">
+          Nenhum veículo adicionado ainda. Selecione um veículo da frota acima ou clique em "Manual".
+        </div>
+      ` : draft.veiculos.map((v, idx) => `
+        <div class="card p-5 space-y-4">
+          <div class="flex items-center justify-between border-b pb-2" style="border-color: var(--border-hairline);">
+            <h4 class="font-bold text-sm">Veículo ${idx + 1} ${v.placa ? `— ${escapeHtml(v.placa)}` : ''}</h4>
+            <button type="button" data-rem-cv="${idx}" class="btn btn-danger btn-sm"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i> Remover</button>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div class="sm:col-span-2">
+              <label class="field-label">Marca, modelo e versão</label>
+              <input data-cv-idx="${idx}" data-cv-field="marcaModelo" class="input-field" value="${escapeHtml(v.marcaModelo)}" />
+            </div>
+            <div>
+              <label class="field-label">Placa</label>
+              <input data-cv-idx="${idx}" data-cv-field="placa" class="input-field tabular-nums uppercase" value="${escapeHtml(v.placa)}" />
+            </div>
+            <div>
+              <label class="field-label">Km na entrega</label>
+              <input data-cv-idx="${idx}" data-cv-field="kmEntrega" inputmode="numeric" class="input-field tabular-nums" value="${escapeHtml(v.kmEntrega)}" placeholder="Ex.: 42500" />
+            </div>
+            <div>
+              <label class="field-label">Aluguel deste veículo (R$)</label>
+              <input data-cv-idx="${idx}" data-cv-field="aluguel" inputmode="decimal" class="input-field tabular-nums" value="${escapeHtml(v.aluguel)}" />
+            </div>
+            <div>
+              <label class="field-label">Valor FIPE (R$)</label>
+              <input data-cv-idx="${idx}" data-cv-field="fipeValor" inputmode="decimal" class="input-field tabular-nums" value="${escapeHtml(v.fipeValor)}" />
+            </div>
+            <div>
+              <label class="field-label">Participação obrigatória (R$)</label>
+              <input data-cv-idx="${idx}" data-cv-field="participacaoObrigatoria" inputmode="decimal" class="input-field tabular-nums" value="${escapeHtml(v.participacaoObrigatoria)}" />
+            </div>
+            <div>
+              <label class="field-label">Seguradora / Associação</label>
+              <input data-cv-idx="${idx}" data-cv-field="seguradora" class="input-field" value="${escapeHtml(v.seguradora)}" />
+            </div>
+            <div class="sm:col-span-2 lg:col-span-4">
+              <label class="field-label">Observações específicas (Anexo I)</label>
+              <input data-cv-idx="${idx}" data-cv-field="observacoes" class="input-field" value="${escapeHtml(v.observacoes)}" />
+            </div>
+          </div>
+
+          <details class="card-elevated p-3">
+            <summary class="text-xs font-semibold cursor-pointer" style="color: var(--accent);">Mais dados do veículo, seguro e equipamentos</summary>
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-3">
+              <div>
+                <label class="field-label">Ano fab./modelo</label>
+                <input data-cv-idx="${idx}" data-cv-field="anoFabMod" class="input-field tabular-nums" value="${escapeHtml(v.anoFabMod)}" />
+              </div>
+              <div>
+                <label class="field-label">Cor</label>
+                <input data-cv-idx="${idx}" data-cv-field="cor" class="input-field" value="${escapeHtml(v.cor)}" />
+              </div>
+              <div>
+                <label class="field-label">Combustível</label>
+                <select data-cv-idx="${idx}" data-cv-field="combustivel" class="select-field">
+                  ${combustiveis.map((cm) => `<option value="${cm}" ${(v.combustivel || 'Flex') === cm ? 'selected' : ''}>${cm}</option>`).join('')}
+                </select>
+              </div>
+              <div>
+                <label class="field-label">Renavam</label>
+                <input data-cv-idx="${idx}" data-cv-field="renavam" class="input-field tabular-nums" value="${escapeHtml(v.renavam)}" />
+              </div>
+              <div>
+                <label class="field-label">Chassi</label>
+                <input data-cv-idx="${idx}" data-cv-field="chassi" class="input-field tabular-nums uppercase" value="${escapeHtml(v.chassi)}" />
+              </div>
+              <div>
+                <label class="field-label">Proprietário registral</label>
+                <input data-cv-idx="${idx}" data-cv-field="proprietarioNome" class="input-field" value="${escapeHtml(v.proprietarioNome)}" />
+              </div>
+              <div>
+                <label class="field-label">CPF/CNPJ proprietário</label>
+                <input data-cv-idx="${idx}" data-cv-field="proprietarioDoc" class="input-field tabular-nums" value="${escapeHtml(v.proprietarioDoc)}" />
+              </div>
+              <div>
+                <label class="field-label">Código e mês FIPE</label>
+                <input data-cv-idx="${idx}" data-cv-field="fipeCodigoMes" class="input-field" value="${escapeHtml(v.fipeCodigoMes)}" />
+              </div>
+              <div>
+                <label class="field-label">Franquia km</label>
+                <input data-cv-idx="${idx}" data-cv-field="franquiaKm" inputmode="numeric" class="input-field tabular-nums" value="${escapeHtml(v.franquiaKm)}" />
+              </div>
+              <div>
+                <label class="field-label">Km excedente (R$)</label>
+                <input data-cv-idx="${idx}" data-cv-field="kmExcedente" inputmode="decimal" class="input-field tabular-nums" value="${escapeHtml(v.kmExcedente)}" />
+              </div>
+              <div>
+                <label class="field-label">Natureza da cobertura</label>
+                <select data-cv-idx="${idx}" data-cv-field="naturezaCobertura" class="select-field">
+                  <option value="Seguro" ${(v.naturezaCobertura || 'Seguro') === 'Seguro' ? 'selected' : ''}>Seguro</option>
+                  <option value="Proteção associativa" ${v.naturezaCobertura === 'Proteção associativa' ? 'selected' : ''}>Proteção associativa</option>
+                </select>
+              </div>
+              <div>
+                <label class="field-label">Apólice / contrato</label>
+                <input data-cv-idx="${idx}" data-cv-field="apolice" class="input-field tabular-nums" value="${escapeHtml(v.apolice)}" />
+              </div>
+              <div class="sm:col-span-2">
+                <label class="field-label">Coberturas e limites terceiros</label>
+                <input data-cv-idx="${idx}" data-cv-field="coberturasTerceiros" class="input-field" value="${escapeHtml(v.coberturasTerceiros)}" />
+              </div>
+              <div class="sm:col-span-2">
+                <label class="field-label">APP (seguradora, limite, quem custeia)</label>
+                <input data-cv-idx="${idx}" data-cv-field="appInfo" class="input-field" value="${escapeHtml(v.appInfo)}" />
+              </div>
+              <div class="sm:col-span-2">
+                <label class="field-label">Veículo substituto</label>
+                <input data-cv-idx="${idx}" data-cv-field="veiculoSubstituto" class="input-field" value="${escapeHtml(v.veiculoSubstituto)}" />
+              </div>
+              <div>
+                <label class="field-label">Última revisão</label>
+                <input data-cv-idx="${idx}" data-cv-field="ultimaRevisao" class="input-field" value="${escapeHtml(v.ultimaRevisao)}" />
+              </div>
+              <div>
+                <label class="field-label">Próxima revisão</label>
+                <input data-cv-idx="${idx}" data-cv-field="proximaRevisao" class="input-field" value="${escapeHtml(v.proximaRevisao)}" />
+              </div>
+              <div class="sm:col-span-2 lg:col-span-4 flex flex-wrap gap-4 pt-1">
+                <label class="inline-flex items-center gap-2 text-xs cursor-pointer"><input type="checkbox" data-cv-idx="${idx}" data-cv-field="rastreador" ${v.rastreador ? 'checked' : ''} /> Rastreador</label>
+                <label class="inline-flex items-center gap-2 text-xs cursor-pointer"><input type="checkbox" data-cv-idx="${idx}" data-cv-field="bloqueador" ${v.bloqueador ? 'checked' : ''} /> Bloqueador</label>
+                <label class="inline-flex items-center gap-2 text-xs cursor-pointer"><input type="checkbox" data-cv-idx="${idx}" data-cv-field="cameraVeicular" ${v.cameraVeicular ? 'checked' : ''} /> Câmera veicular</label>
+                <label class="inline-flex items-center gap-2 text-xs cursor-pointer"><input type="checkbox" data-cv-idx="${idx}" data-cv-field="kitGnv" ${v.kitGnv ? 'checked' : ''} /> Kit GNV</label>
+              </div>
+            </div>
+          </details>
+        </div>
+      `).join('')}
+    </div>
+  `;
+}
+
+function renderStep3Conditions(draft, totalAluguel) {
   const c = draft.condicoes;
   const diariaProp = calcDiariaProporcional(totalAluguel, c.periodicidade);
   const limite2x = diariaProp * 2;
@@ -796,12 +1127,12 @@ function renderStep2(draft, totalAluguel) {
 
   return `
     <div class="card p-5 sm:p-6 space-y-5">
-      <h3 class="font-bold text-base">Condições Comerciais</h3>
+      <h3 class="font-bold text-base">Condições Comerciais e Parâmetros</h3>
 
       <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div>
           <label class="field-label">Prazo da locação (meses)</label>
-          <input id="c-prazoMeses" type="number" min="1" class="input-field tabular-nums" value="${escapeHtml(c.prazoMeses)}" />
+          <input id="c-prazoMeses" type="number" min="1" inputmode="numeric" class="input-field tabular-nums" value="${escapeHtml(c.prazoMeses)}" />
         </div>
         <div>
           <label class="field-label">Início previsto</label>
@@ -837,7 +1168,7 @@ function renderStep2(draft, totalAluguel) {
         </div>
         <div>
           <label class="field-label">Caução (R$)</label>
-          <input id="c-caucaoValor" class="input-field tabular-nums" value="${escapeHtml(c.caucaoValor)}" placeholder="1500,00" />
+          <input id="c-caucaoValor" inputmode="decimal" class="input-field tabular-nums" value="${escapeHtml(c.caucaoValor)}" placeholder="1500,00" />
         </div>
         <div>
           <label class="field-label">Data pagamento caução</label>
@@ -846,7 +1177,7 @@ function renderStep2(draft, totalAluguel) {
 
         <div>
           <label class="field-label">Franquia de km/mês por veículo</label>
-          <input id="c-franquiaKm" class="input-field tabular-nums" value="${escapeHtml(c.franquiaKm)}" ${c.kmLivre ? 'disabled' : ''} />
+          <input id="c-franquiaKm" inputmode="numeric" class="input-field tabular-nums" value="${escapeHtml(c.franquiaKm)}" ${c.kmLivre ? 'disabled' : ''} />
         </div>
         <div class="flex items-end pb-2">
           <label class="inline-flex items-center gap-2 text-sm cursor-pointer">
@@ -856,7 +1187,7 @@ function renderStep2(draft, totalAluguel) {
         </div>
         <div>
           <label class="field-label">Km excedente (R$/km)</label>
-          <input id="c-kmExcedente" class="input-field tabular-nums" value="${escapeHtml(c.kmExcedente)}" />
+          <input id="c-kmExcedente" inputmode="decimal" class="input-field tabular-nums" value="${escapeHtml(c.kmExcedente)}" ${c.kmLivre ? 'disabled' : ''} />
         </div>
         <div>
           <label class="field-label">Responsável pelo seguro</label>
@@ -886,121 +1217,51 @@ function renderStep2(draft, totalAluguel) {
       <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 pt-3 border-t" style="border-color: var(--border-hairline);">
         <div>
           <label class="field-label">Taxa adm. sobre reembolsos (%)</label>
-          <input id="c-taxaAdm" type="number" step="0.5" class="input-field tabular-nums" value="${escapeHtml(c.taxaAdm)}" />
+          <input id="c-taxaAdm" type="number" step="0.5" inputmode="decimal" class="input-field tabular-nums" value="${escapeHtml(c.taxaAdm)}" />
         </div>
         <div>
           <label class="field-label">Multa devolução antecipada (%)</label>
-          <input id="c-multaAntecipada" type="number" step="1" class="input-field tabular-nums" value="${escapeHtml(c.multaAntecipada)}" />
+          <input id="c-multaAntecipada" type="number" step="1" inputmode="numeric" class="input-field tabular-nums" value="${escapeHtml(c.multaAntecipada)}" />
         </div>
         <div>
           <label class="field-label">Diária pós-notificação (R$/veículo - Cl. 16.4)</label>
-          <input id="c-diariaPosNotificacao" class="input-field tabular-nums" value="${escapeHtml(c.diariaPosNotificacao)}" placeholder="${diariaProp > 0 ? formatCurrencyBRL(limite2x) : '0,00'}" />
-          ${diariaProp > 0 ? `
-            <p class="text-xs mt-1 tabular-nums" style="color: ${excede2x ? 'var(--danger)' : 'var(--text-muted)'};">
-              Diária proporcional: ${formatCurrencyBRL(diariaProp)} • Limite 2×: ${formatCurrencyBRL(limite2x)}
-              ${excede2x ? ' <strong>⚠ Excede o dobro da diária proporcional (Cl. 16.4)!</strong>' : ''}
-            </p>
-          ` : ''}
+          <input id="c-diariaPosNotificacao" inputmode="decimal" class="input-field tabular-nums" value="${escapeHtml(c.diariaPosNotificacao)}" placeholder="${diariaProp > 0 ? formatCurrencyBRL(limite2x) : '0,00'}" />
+          <p id="diaria-alerta-msg" class="text-xs mt-1 tabular-nums" style="color: ${excede2x ? 'var(--danger)' : 'var(--text-muted)'};">
+            ${diariaProp > 0
+              ? `Diária proporcional: ${formatCurrencyBRL(diariaProp)} • Limite 2×: ${formatCurrencyBRL(limite2x)}${excede2x ? ' <strong>⚠ Excede o dobro da diária proporcional (Cl. 16.4)!</strong>' : ''}`
+              : 'Adicione um veículo na Etapa 2 para calcular a diária proporcional.'}
+          </p>
         </div>
         <div>
           <label class="field-label">Lavagem especial (R$)</label>
-          <input id="c-lavagemEspecial" class="input-field tabular-nums" value="${escapeHtml(c.lavagemEspecial)}" />
+          <input id="c-lavagemEspecial" inputmode="decimal" class="input-field tabular-nums" value="${escapeHtml(c.lavagemEspecial)}" />
         </div>
         <div>
           <label class="field-label">Cópia de chave (R$)</label>
-          <input id="c-copiaChave" class="input-field tabular-nums" value="${escapeHtml(c.copiaChave)}" />
+          <input id="c-copiaChave" inputmode="decimal" class="input-field tabular-nums" value="${escapeHtml(c.copiaChave)}" />
         </div>
         <div>
           <label class="field-label">Litro combustível faltante (R$)</label>
-          <input id="c-litroCombustivel" class="input-field tabular-nums" value="${escapeHtml(c.litroCombustivel)}" />
+          <input id="c-litroCombustivel" inputmode="decimal" class="input-field tabular-nums" value="${escapeHtml(c.litroCombustivel)}" />
+        </div>
+        <div>
+          <label class="field-label">Idade mínima condutor (Cl. 5.1)</label>
+          <input id="c-idadeMinima" type="number" min="18" inputmode="numeric" class="input-field tabular-nums" value="${escapeHtml(c.idadeMinima)}" />
+        </div>
+        <div>
+          <label class="field-label">Tempo mín. CNH definitiva (anos - Cl. 5.1)</label>
+          <input id="c-tempoCnhAnos" type="number" min="0" inputmode="numeric" class="input-field tabular-nums" value="${escapeHtml(c.tempoCnhAnos)}" />
+        </div>
+        <div>
+          <label class="field-label">Prazo manutenção (dias úteis - Cl. 7.7)</label>
+          <input id="c-prazoManutencaoDias" type="number" min="0" inputmode="numeric" class="input-field tabular-nums" value="${escapeHtml(c.prazoManutencaoDias)}" />
         </div>
       </div>
     </div>
   `;
 }
 
-function renderStep3(draft, fleet, totalAluguel) {
-  return `
-    <div class="space-y-5">
-      <div class="card p-5 space-y-4">
-        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h3 class="font-bold text-base">Veículo(s) do Contrato (Anexo I)</h3>
-            <p class="text-xs" style="color: var(--text-muted);">Selecione 1 ou mais veículos da frota. Uma folha do Anexo I será gerada por veículo.</p>
-          </div>
-          <div class="flex flex-wrap items-center gap-2">
-            <select id="sel-fleet-veh" class="select-field w-auto text-sm">
-              <option value="">Escolher da frota...</option>
-              ${fleet.map((v) => `<option value="${v.id}">${escapeHtml(v.marcaModelo)} — ${escapeHtml(v.placa)}</option>`).join('')}
-            </select>
-            <button id="btn-add-fleet-veh" type="button" class="btn btn-primary btn-sm"><i data-lucide="plus" class="w-4 h-4"></i> Adicionar</button>
-            <button id="btn-add-blank-veh" type="button" class="btn btn-secondary btn-sm">Manual</button>
-          </div>
-        </div>
-
-        <!-- Auto-sum banner -->
-        <div class="card-elevated p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div>
-            <span class="text-xs uppercase font-semibold" style="color: var(--text-muted);">Aluguel Periódico Total (${draft.veiculos.length} veículo(s))</span>
-            <p id="total-aluguel-display" class="text-2xl font-bold tabular-nums" style="color: var(--accent);">${formatCurrencyBRL(totalAluguel)}</p>
-          </div>
-          <div class="text-sm italic" style="color: var(--text-secondary);">
-            (<span id="total-extenso-display">${escapeHtml(valorPorExtenso(totalAluguel))}</span>)
-          </div>
-        </div>
-      </div>
-
-      ${draft.veiculos.length === 0 ? `
-        <div class="card p-8 text-center" style="color: var(--text-muted);">
-          Nenhum veículo adicionado ainda. Selecione um veículo da frota acima ou clique em "Manual".
-        </div>
-      ` : draft.veiculos.map((v, idx) => `
-        <div class="card p-5 space-y-4">
-          <div class="flex items-center justify-between border-b pb-2" style="border-color: var(--border-hairline);">
-            <h4 class="font-bold text-sm">Veículo ${idx + 1} ${v.placa ? `— ${escapeHtml(v.placa)}` : ''}</h4>
-            <button type="button" data-rem-cv="${idx}" class="btn btn-danger btn-sm"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i> Remover</button>
-          </div>
-          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            <div class="sm:col-span-2">
-              <label class="field-label">Marca, modelo e versão</label>
-              <input data-cv-idx="${idx}" data-cv-field="marcaModelo" class="input-field" value="${escapeHtml(v.marcaModelo)}" />
-            </div>
-            <div>
-              <label class="field-label">Placa</label>
-              <input data-cv-idx="${idx}" data-cv-field="placa" class="input-field tabular-nums uppercase" value="${escapeHtml(v.placa)}" />
-            </div>
-            <div>
-              <label class="field-label">Km na entrega</label>
-              <input data-cv-idx="${idx}" data-cv-field="kmEntrega" class="input-field tabular-nums" value="${escapeHtml(v.kmEntrega)}" placeholder="Ex.: 42500" />
-            </div>
-            <div>
-              <label class="field-label">Aluguel deste veículo (R$)</label>
-              <input data-cv-idx="${idx}" data-cv-field="aluguel" class="input-field tabular-nums" value="${escapeHtml(v.aluguel)}" />
-            </div>
-            <div>
-              <label class="field-label">Valor FIPE (R$)</label>
-              <input data-cv-idx="${idx}" data-cv-field="fipeValor" class="input-field tabular-nums" value="${escapeHtml(v.fipeValor)}" />
-            </div>
-            <div>
-              <label class="field-label">Participação obrigatória (R$)</label>
-              <input data-cv-idx="${idx}" data-cv-field="participacaoObrigatoria" class="input-field tabular-nums" value="${escapeHtml(v.participacaoObrigatoria)}" />
-            </div>
-            <div>
-              <label class="field-label">Seguradora / Associação</label>
-              <input data-cv-idx="${idx}" data-cv-field="seguradora" class="input-field" value="${escapeHtml(v.seguradora)}" />
-            </div>
-            <div class="sm:col-span-2 lg:col-span-4">
-              <label class="field-label">Observações específicas (Anexo I)</label>
-              <input data-cv-idx="${idx}" data-cv-field="observacoes" class="input-field" value="${escapeHtml(v.observacoes)}" />
-            </div>
-          </div>
-        </div>
-      `).join('')}
-    </div>
-  `;
-}
-
-function renderStep4(draft) {
+function renderStep4Drivers(draft) {
   const numFolhas = Math.max(0, draft.condutores.length * Math.max(1, draft.veiculos.length));
   return `
     <div class="space-y-5">
@@ -1099,7 +1360,7 @@ function renderChecklistSection(title, groupKey, items, valuesObj, allBtnId) {
           const entry = valuesObj[label] || {};
           const showObs = entry.status === 'Regular' || entry.status === 'Avariado';
           return `
-            <div class="card-elevated p-3 space-y-2">
+            <div class="card-elevated p-3 space-y-2" data-chk-row="${groupKey}::${escapeHtml(label)}">
               <div class="flex flex-col md:flex-row md:items-center justify-between gap-2">
                 <span class="text-sm font-medium">${escapeHtml(label)}</span>
                 <div class="grid grid-cols-4 gap-1.5 sm:w-80">
@@ -1109,11 +1370,9 @@ function renderChecklistSection(title, groupKey, items, valuesObj, allBtnId) {
                   `).join('')}
                 </div>
               </div>
-              ${showObs ? `
-                <input data-chk-obs-group="${groupKey}" data-chk-obs-item="${escapeHtml(label)}"
-                  class="input-field text-xs" value="${escapeHtml(entry.obs || '')}"
-                  placeholder="Observação e nº da foto..." />
-              ` : ''}
+              <input data-chk-obs-group="${groupKey}" data-chk-obs-item="${escapeHtml(label)}"
+                class="input-field text-xs ${showObs ? '' : 'hidden'}" value="${escapeHtml(entry.obs || '')}"
+                placeholder="Observação e nº da foto..." />
             </div>
           `;
         }).join('')}
@@ -1122,18 +1381,63 @@ function renderChecklistSection(title, groupKey, items, valuesObj, allBtnId) {
   `;
 }
 
-function renderStep5(draft) {
-  const v = draft.vistoria;
-  const veh = draft.veiculos[0] || {};
+function buildAvariasListHTML(avariasMapa) {
+  if (!avariasMapa || avariasMapa.length === 0) {
+    return `<p class="text-xs text-center" style="color: var(--text-muted);">Nenhuma avaria marcada no desenho.</p>`;
+  }
+  return `
+    <div class="space-y-2">
+      ${avariasMapa.map((av, idx) => `
+        <div class="card-elevated p-3 grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+          <div class="sm:col-span-1 font-bold text-sm text-center" style="color: var(--danger);">#${idx + 1}</div>
+          <div class="sm:col-span-3">
+            <input data-avaria-idx="${idx}" data-avaria-field="local" class="input-field text-xs" value="${escapeHtml(av.local)}" placeholder="Local" />
+          </div>
+          <div class="sm:col-span-2">
+            <select data-avaria-idx="${idx}" data-avaria-field="codigo" class="select-field text-xs">
+              ${CODIGOS_AVARIA.map((c) => `<option value="${c.code}" ${av.codigo === c.code ? 'selected' : ''}>${c.label}</option>`).join('')}
+            </select>
+          </div>
+          <div class="sm:col-span-3">
+            <input data-avaria-idx="${idx}" data-avaria-field="descricao" class="input-field text-xs" value="${escapeHtml(av.descricao)}" placeholder="Descrição e tamanho" />
+          </div>
+          <div class="sm:col-span-2">
+            <input data-avaria-idx="${idx}" data-avaria-field="foto" class="input-field text-xs" value="${escapeHtml(av.foto)}" placeholder="Foto nº" />
+          </div>
+          <div class="sm:col-span-1 flex justify-end">
+            <button type="button" data-del-avaria="${idx}" class="btn btn-danger btn-sm p-1.5" aria-label="Remover avaria"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
+          </div>
+        </div>
+      `).join('')}
+    </div>
+  `;
+}
+
+function renderStep5Inspection(draft, activeVehIdx, { veh, vist: v }, defaults) {
   const isEletricoOuHibrido = ['Híbrido', 'Elétrico'].includes(veh.combustivel);
   const fuelLevels = ['reserva', '1/4', '1/2', '3/4', 'cheio'];
+  const vistoriadoresList = String(defaults?.vistoriadores || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
 
   return `
     <div class="space-y-5">
+      ${draft.veiculos.length > 1 ? `
+        <div class="card p-2 flex items-center gap-1 overflow-x-auto">
+          ${draft.veiculos.map((cv, i) => `
+            <button type="button" data-vist-veh-idx="${i}" class="nav-tab ${i === activeVehIdx ? 'active' : ''}">
+              <i data-lucide="car" class="w-4 h-4"></i>
+              <span>Veículo ${i + 1}: ${escapeHtml(cv.placa || cv.marcaModelo || 'Sem placa')}</span>
+            </button>
+          `).join('')}
+        </div>
+      ` : ''}
+
       <!-- Seção 1: Identificação -->
       <section class="card p-5 space-y-4">
-        <h3 class="font-bold text-base">1. Identificação da Vistoria</h3>
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <h3 class="font-bold text-base">1. Identificação da Vistoria ${veh.placa ? `— ${escapeHtml(veh.placa)}` : ''}</h3>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
           <div>
             <label class="field-label">Data da vistoria</label>
             <input data-v-field="dataVistoria" type="date" class="input-field tabular-nums" value="${escapeHtml(v.dataVistoria)}" />
@@ -1148,7 +1452,15 @@ function renderStep5(draft) {
           </div>
           <div>
             <label class="field-label">Responsável pela vistoria</label>
-            <input data-v-field="responsavelVistoria" class="input-field" value="${escapeHtml(v.responsavelVistoria)}" />
+            <input data-v-field="responsavelVistoria" list="vistoriadores-datalist" class="input-field" value="${escapeHtml(v.responsavelVistoria)}" />
+            ${vistoriadoresList.length ? `<datalist id="vistoriadores-datalist">${vistoriadoresList.map((n) => `<option value="${escapeHtml(n)}"></option>`).join('')}</datalist>` : ''}
+          </div>
+          <div>
+            <label class="field-label">Condutor vinculado</label>
+            <select data-v-field="condutorUid" class="select-field">
+              <option value="">Padrão (1º condutor)</option>
+              ${(draft.condutores || []).map((d) => `<option value="${d.uid}" ${v.condutorUid === d.uid ? 'selected' : ''}>${escapeHtml(d.nome || 'Sem nome')}</option>`).join('')}
+            </select>
           </div>
         </div>
       </section>
@@ -1159,7 +1471,7 @@ function renderStep5(draft) {
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <div>
             <label class="field-label">Hodômetro (km)</label>
-            <input data-v-field="hodometroKm" class="input-field tabular-nums" value="${escapeHtml(v.hodometroKm || veh.kmEntrega || '')}" />
+            <input data-v-field="hodometroKm" inputmode="numeric" class="input-field tabular-nums" value="${escapeHtml(v.hodometroKm)}" />
           </div>
           <div>
             <label class="field-label">Foto nº (painel/hodômetro)</label>
@@ -1176,7 +1488,7 @@ function renderStep5(draft) {
           ${isEletricoOuHibrido ? `
             <div>
               <label class="field-label">Carga da bateria (%)</label>
-              <input data-v-field="bateriaPct" type="number" min="0" max="100" class="input-field tabular-nums" value="${escapeHtml(v.bateriaPct)}" />
+              <input data-v-field="bateriaPct" type="number" min="0" max="100" inputmode="numeric" class="input-field tabular-nums" value="${escapeHtml(v.bateriaPct)}" />
             </div>
             <div>
               <label class="field-label">Cabo de recarga</label>
@@ -1187,11 +1499,11 @@ function renderStep5(draft) {
           ` : ''}
           <div>
             <label class="field-label">Última revisão (data e km)</label>
-            <input data-v-field="ultimaRevisao" class="input-field" value="${escapeHtml(v.ultimaRevisao || veh.ultimaRevisao || '')}" />
+            <input data-v-field="ultimaRevisao" class="input-field" value="${escapeHtml(v.ultimaRevisao)}" />
           </div>
           <div>
             <label class="field-label">Próxima revisão (data ou km)</label>
-            <input data-v-field="proximaRevisao" class="input-field" value="${escapeHtml(v.proximaRevisao || veh.proximaRevisao || '')}" />
+            <input data-v-field="proximaRevisao" class="input-field" value="${escapeHtml(v.proximaRevisao)}" />
           </div>
           <div>
             <label class="field-label">Luzes de alerta no painel</label>
@@ -1200,12 +1512,10 @@ function renderStep5(draft) {
               <option value="acesa(s)" ${v.luzesAlerta === 'acesa(s)' ? 'selected' : ''}>Acesa(s)</option>
             </select>
           </div>
-          ${v.luzesAlerta === 'acesa(s)' ? `
-            <div>
-              <label class="field-label">Quais luzes acesas?</label>
-              <input data-v-field="luzesAlertaDesc" class="input-field" value="${escapeHtml(v.luzesAlertaDesc)}" />
-            </div>
-          ` : ''}
+          <div id="wrap-luzesAlertaDesc" class="${v.luzesAlerta === 'acesa(s)' ? '' : 'hidden'}">
+            <label class="field-label">Quais luzes acesas?</label>
+            <input data-v-field="luzesAlertaDesc" class="input-field" value="${escapeHtml(v.luzesAlertaDesc)}" />
+          </div>
         </div>
       </section>
 
@@ -1219,12 +1529,12 @@ function renderStep5(draft) {
         </div>
         <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
           ${VISTORIA_DOCS_ITEMS.map((it) => {
-            const val = v.docsAcessorios[it.key] || 'Não';
+            const val = v.docsAcessorios[it.key] || '';
             return `
               <div class="card-elevated p-3 flex items-center justify-between gap-2">
                 <div class="flex items-center gap-2">
                   <span class="text-sm font-medium">${escapeHtml(it.label)}</span>
-                  ${it.hasQty ? `<input id="v-tapetesQtd" class="input-field w-14 py-1 px-2 text-xs tabular-nums" value="${escapeHtml(v.docsAcessorios.tapetesQtd || '')}" placeholder="Qtd" />` : ''}
+                  ${it.hasQty ? `<input id="v-tapetesQtd" inputmode="numeric" class="input-field w-14 py-1 px-2 text-xs tabular-nums ${val === 'Sim' ? '' : 'hidden'}" value="${escapeHtml(v.docsAcessorios.tapetesQtd || '')}" placeholder="Qtd" />` : ''}
                 </div>
                 <div class="flex gap-1.5 shrink-0">
                   <button type="button" data-doc-key="${it.key}" data-doc-val="Sim" class="seg-btn px-3 ${val === 'Sim' ? 'active-good' : ''}">Sim</button>
@@ -1248,7 +1558,7 @@ function renderStep5(draft) {
         <div class="space-y-3">
           ${v.pneus.map((p, idx) => {
             const sulcoNum = parseNumber(p.sulco);
-            const isLow = p.sulco !== '' && sulcoNum <= 1.6;
+            const isLow = String(p.sulco || '').trim() !== '' && sulcoNum <= 1.6;
             return `
               <div class="card-elevated p-3 space-y-2">
                 <div class="flex items-center justify-between">
@@ -1260,7 +1570,7 @@ function renderStep5(draft) {
                 <div class="grid grid-cols-2 sm:grid-cols-5 gap-2">
                   <input data-tire-idx="${idx}" data-tire-field="marca" class="input-field text-xs" value="${escapeHtml(p.marca)}" placeholder="Marca" />
                   <input data-tire-idx="${idx}" data-tire-field="medida" class="input-field text-xs tabular-nums" value="${escapeHtml(p.medida)}" placeholder="Medida (ex: 195/55 R16)" />
-                  <input data-tire-idx="${idx}" data-tire-field="sulco" class="input-field text-xs tabular-nums" value="${escapeHtml(p.sulco)}" placeholder="Sulco (mm)" />
+                  <input data-tire-idx="${idx}" data-tire-field="sulco" inputmode="decimal" class="input-field text-xs tabular-nums" value="${escapeHtml(p.sulco)}" placeholder="Sulco (mm)" />
                   <input data-tire-idx="${idx}" data-tire-field="estado" class="input-field text-xs" value="${escapeHtml(p.estado)}" placeholder="Estado" />
                   <input data-tire-idx="${idx}" data-tire-field="roda" class="input-field text-xs" value="${escapeHtml(p.roda)}" placeholder="Roda / calota" />
                 </div>
@@ -1296,18 +1606,16 @@ function renderStep5(draft) {
             </div>
           `).join('')}
         </div>
-        ${v.kitGnv === 'Sim' ? `
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label class="field-label">Inspeção (CSV) válida até</label>
-              <input data-v-field="gnvCsvValidade" type="date" class="input-field tabular-nums" value="${escapeHtml(v.gnvCsvValidade)}" />
-            </div>
-            <div>
-              <label class="field-label">Reteste do cilindro até</label>
-              <input data-v-field="gnvRetesteCilindro" type="date" class="input-field tabular-nums" value="${escapeHtml(v.gnvRetesteCilindro)}" />
-            </div>
+        <div id="wrap-vist-gnv" class="grid grid-cols-1 sm:grid-cols-2 gap-4 ${v.kitGnv === 'Sim' ? '' : 'hidden'}">
+          <div>
+            <label class="field-label">Inspeção (CSV) válida até</label>
+            <input data-v-field="gnvCsvValidade" type="date" class="input-field tabular-nums" value="${escapeHtml(v.gnvCsvValidade)}" />
           </div>
-        ` : ''}
+          <div>
+            <label class="field-label">Reteste do cilindro até</label>
+            <input data-v-field="gnvRetesteCilindro" type="date" class="input-field tabular-nums" value="${escapeHtml(v.gnvRetesteCilindro)}" />
+          </div>
+        </div>
         <div>
           <label class="field-label">Observação</label>
           <input data-v-field="equipObs" class="input-field" value="${escapeHtml(v.equipObs)}" />
@@ -1319,7 +1627,7 @@ function renderStep5(draft) {
         <div>
           <h3 class="font-bold text-base">9. Mapa de Avarias Preexistentes</h3>
           <p class="text-xs" style="color: var(--text-muted);">
-            Clique ou toque em qualquer ponto do desenho para adicionar um marcador numerado. Arraste o marcador para reposicionar.
+            Toque rápido em qualquer ponto do desenho para adicionar um marcador numerado. Arraste o marcador para reposicionar (deslizar sobre o fundo rola a página normalmente).
             Códigos: <strong>R</strong> risco; <strong>A</strong> amassado; <strong>T</strong> trinca; <strong>Q</strong> quebrado; <strong>F</strong> falta; <strong>M</strong> mancha, rasgo ou queimadura.
           </p>
         </div>
@@ -1328,32 +1636,7 @@ function renderStep5(draft) {
           ${renderDamageMapSVG(v.avariasMapa, { interactive: true, svgId: 'damage-map-svg' })}
         </div>
 
-        ${v.avariasMapa.length > 0 ? `
-          <div class="space-y-2">
-            ${v.avariasMapa.map((av, idx) => `
-              <div class="card-elevated p-3 grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
-                <div class="sm:col-span-1 font-bold text-sm text-center" style="color: var(--danger);">#${idx + 1}</div>
-                <div class="sm:col-span-3">
-                  <input data-avaria-idx="${idx}" data-avaria-field="local" class="input-field text-xs" value="${escapeHtml(av.local)}" placeholder="Local" />
-                </div>
-                <div class="sm:col-span-2">
-                  <select data-avaria-idx="${idx}" data-avaria-field="codigo" class="select-field text-xs">
-                    ${CODIGOS_AVARIA.map((c) => `<option value="${c.code}" ${av.codigo === c.code ? 'selected' : ''}>${c.label}</option>`).join('')}
-                  </select>
-                </div>
-                <div class="sm:col-span-4">
-                  <input data-avaria-idx="${idx}" data-avaria-field="descricao" class="input-field text-xs" value="${escapeHtml(av.descricao)}" placeholder="Descrição e tamanho aproximado" />
-                </div>
-                <div class="sm:col-span-1">
-                  <input data-avaria-idx="${idx}" data-avaria-field="foto" class="input-field text-xs" value="${escapeHtml(av.foto)}" placeholder="Foto" />
-                </div>
-                <div class="sm:col-span-1 flex justify-end">
-                  <button type="button" data-del-avaria="${idx}" class="btn btn-danger btn-sm p-1.5"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
-                </div>
-              </div>
-            `).join('')}
-          </div>
-        ` : `<p class="text-xs text-center" style="color: var(--text-muted);">Nenhuma avaria marcada no desenho.</p>`}
+        <div id="avarias-list-container"></div>
       </section>
 
       <!-- Seção 10: Registro fotográfico e em vídeo -->
@@ -1373,10 +1656,10 @@ function renderStep5(draft) {
             `;
           }).join('')}
         </div>
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 pt-2">
           <div>
             <label class="field-label">Total de fotos</label>
-            <input data-v-field="totalFotos" class="input-field tabular-nums" value="${escapeHtml(v.totalFotos)}" />
+            <input data-v-field="totalFotos" inputmode="numeric" class="input-field tabular-nums" value="${escapeHtml(v.totalFotos)}" />
           </div>
           <div>
             <label class="field-label">Duração do vídeo</label>
@@ -1384,7 +1667,7 @@ function renderStep5(draft) {
           </div>
           <div>
             <label class="field-label">Local de armazenamento</label>
-            <input data-v-field="localArmazenamento" class="input-field" value="${escapeHtml(v.localArmazenamento)}" placeholder="Ex.: Google Drive / Nuvem" />
+            <input data-v-field="localArmazenamento" class="input-field" value="${escapeHtml(v.localArmazenamento)}" placeholder="Ex.: Google Drive" />
           </div>
           <div>
             <label class="field-label">Enviado à Locatária por</label>
@@ -1392,6 +1675,10 @@ function renderStep5(draft) {
               <option value="WhatsApp" ${v.enviadoPor === 'WhatsApp' ? 'selected' : ''}>WhatsApp</option>
               <option value="e-mail" ${v.enviadoPor === 'e-mail' ? 'selected' : ''}>E-mail</option>
             </select>
+          </div>
+          <div>
+            <label class="field-label">Data e hora do envio</label>
+            <input data-v-field="enviadoDataHora" type="datetime-local" class="input-field tabular-nums" value="${escapeHtml(v.enviadoDataHora)}" />
           </div>
         </div>
       </section>

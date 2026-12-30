@@ -174,7 +174,7 @@ export function refreshIcons() {
 
 let toastTimer = null;
 
-export function showToast(message, type = 'info') {
+export function showToast(message, type = 'info', options = {}) {
   const root = document.getElementById('toast-root');
   if (!root) return;
 
@@ -190,19 +190,36 @@ export function showToast(message, type = 'info') {
     info: { name: 'info', color: 'var(--accent)' }
   };
   const cfg = icons[type] || icons.info;
+  const { actionLabel, onAction, duration = 3400 } = options;
 
   root.innerHTML = `
     <div class="toast-item" role="status">
-      <i data-lucide="${cfg.name}" class="w-5 h-5 shrink-0" style="color: ${cfg.color};"></i>
-      <span>${escapeHtml(message)}</span>
+      <div class="flex items-center gap-2.5 min-w-0">
+        <i data-lucide="${cfg.name}" class="w-5 h-5 shrink-0" style="color: ${cfg.color};"></i>
+        <span>${escapeHtml(message)}</span>
+      </div>
+      ${actionLabel ? `<button id="toast-action-btn" class="btn btn-primary btn-sm shrink-0">${escapeHtml(actionLabel)}</button>` : ''}
     </div>
   `;
   refreshIcons();
 
-  toastTimer = setTimeout(() => {
-    root.innerHTML = '';
-    toastTimer = null;
-  }, 3400);
+  if (actionLabel && typeof onAction === 'function') {
+    root.querySelector('#toast-action-btn')?.addEventListener('click', () => {
+      root.innerHTML = '';
+      if (toastTimer) {
+        clearTimeout(toastTimer);
+        toastTimer = null;
+      }
+      onAction();
+    });
+  }
+
+  if (duration > 0) {
+    toastTimer = setTimeout(() => {
+      root.innerHTML = '';
+      toastTimer = null;
+    }, duration);
+  }
 }
 
 export function showModal({ title, body, confirmText = 'Confirmar', cancelText = 'Cancelar', danger = false, onConfirm }) {

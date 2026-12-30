@@ -1,9 +1,11 @@
 // ============================================================================
-// Offline State & Persistence (localStorage) — Zero hardcoded company PII
+// Offline State & Persistence (localStorage) — Schema v2 + Auto-Migration v1→v2
+// Zero hardcoded company PII
 // ============================================================================
 import { uid } from './utils.js';
 
 const STORAGE_KEY = 'locacao_pwa_state_v1';
+export const SCHEMA_VERSION = 2;
 
 export function createEmptyCompany() {
   return {
@@ -42,6 +44,7 @@ export function createDefaultSettings() {
     litroCombustivel: 7,
     tipoAssinatura: 'Eletrônica',
     viasPadrao: 2,
+    vistoriadores: '',
     seqPorAno: {}
   };
 }
@@ -52,6 +55,7 @@ export function createDefaultInspection(vehicle = {}, condutor = {}) {
     horaVistoria: new Date().toTimeString().slice(0, 5),
     localVistoria: '',
     responsavelVistoria: '',
+    condutorUid: condutor.uid || '',
     hodometroKm: vehicle.kmEntrega || '',
     hodometroFoto: '',
     combustivel: 'cheio',
@@ -62,23 +66,23 @@ export function createDefaultInspection(vehicle = {}, condutor = {}) {
     luzesAlerta: 'nenhuma',
     luzesAlertaDesc: '',
     docsAcessorios: {
-      crlv: 'Sim',
-      manual: 'Sim',
-      apolice: 'Sim',
-      chavePrincipal: 'Sim',
-      chaveReserva: 'Não',
-      estepe: 'Sim',
-      macacoChaveRoda: 'Sim',
-      triangulo: 'Sim',
-      extintor: 'Não',
-      segredoRoda: 'Não',
-      tapetes: 'Sim',
-      tapetesQtd: '4',
-      tampao: 'Sim',
-      antenaCalotas: 'Sim',
-      multimidia: 'Sim',
-      suporteCarregador: 'Não',
-      tagPedagio: 'Não'
+      crlv: '',
+      manual: '',
+      apolice: '',
+      chavePrincipal: '',
+      chaveReserva: '',
+      estepe: '',
+      macacoChaveRoda: '',
+      triangulo: '',
+      extintor: '',
+      segredoRoda: '',
+      tapetes: '',
+      tapetesQtd: '',
+      tampao: '',
+      antenaCalotas: '',
+      multimidia: '',
+      suporteCarregador: '',
+      tagPedagio: ''
     },
     externa: {},
     pneus: [
@@ -106,10 +110,27 @@ export function createDefaultInspection(vehicle = {}, condutor = {}) {
     enviadoPor: 'WhatsApp',
     enviadoDataHora: '',
     ressalvaLocadora: '',
-    ressalvaLocataria: '',
-    condutorNome: condutor.nome || '',
-    condutorCpf: condutor.cpf || ''
+    ressalvaLocataria: ''
   };
+}
+
+export function syncVehicleToInspection(vehicle, vistoria) {
+  if (!vehicle || !vistoria) return vistoria;
+  if (!vistoria.hodometroKm && vehicle.kmEntrega) vistoria.hodometroKm = vehicle.kmEntrega;
+  if (!vistoria.ultimaRevisao && vehicle.ultimaRevisao) vistoria.ultimaRevisao = vehicle.ultimaRevisao;
+  if (!vistoria.proximaRevisao && vehicle.proximaRevisao) vistoria.proximaRevisao = vehicle.proximaRevisao;
+  if (vehicle.rastreador && vistoria.rastreadorInstalado !== 'Sim') {
+    vistoria.rastreadorInstalado = 'Sim';
+    vistoria.posicaoConferida = 'Sim';
+  }
+  if (vehicle.bloqueador && vistoria.bloqueador !== 'Sim') vistoria.bloqueador = 'Sim';
+  if (vehicle.cameraVeicular && vistoria.cameraVeicular !== 'Sim') vistoria.cameraVeicular = 'Sim';
+  if (vehicle.kitGnv && vistoria.kitGnv !== 'Sim') {
+    vistoria.kitGnv = 'Sim';
+    if (!vistoria.gnvCsvValidade && vehicle.gnvCsvValidade) vistoria.gnvCsvValidade = vehicle.gnvCsvValidade;
+    if (!vistoria.gnvRetesteCilindro && vehicle.gnvRetesteCilindro) vistoria.gnvRetesteCilindro = vehicle.gnvRetesteCilindro;
+  }
+  return vistoria;
 }
 
 export function createEmptyDraft(defaults = createDefaultSettings()) {
@@ -143,7 +164,8 @@ export function createEmptyDraft(defaults = createDefaultSettings()) {
     temFiador: false,
     fiador: {
       nome: '',
-      cpfRg: '',
+      cpf: '',
+      rg: '',
       estadoCivil: 'Solteiro(a)',
       regimeBens: '',
       uniaoEstavel: false,
@@ -179,38 +201,88 @@ export function createEmptyDraft(defaults = createDefaultSettings()) {
     },
     veiculos: [],
     condutores: [],
-    vistoria: createDefaultInspection(),
-    devolucao: null
+    vistorias: {},
+    devolucoes: {}
   };
+}
+
+export function migrateContractV1ToV2(contract) {
+  if (!contract || typeof contract !== 'object') return contract;
+  const c = { ...contract };
+
+  // Ensure veiculos have uid
+  c.veiculos = Array.isArray(c.veiculos)
+    ? c.veiculos.map((v) => ({ ...v, uid: v.uid || uid('cv') }))
+    : [];
+
+  // Ensure condutores have uid
+  c.condutores = Array.isArray(c.condutores)
+    ? c.condutores.map((d) => ({ ...d, uid: d.uid || uid('drv') }))
+    : [];
+
+  // Migrate fiador.cpfRg -> fiador.cpf + fiador.rg
+  if (c.fiador) {
+    c.fiador = { ...c.fiador };
+    if (c.fiador.cpf === undefined) {
+      c.fiador.cpf = c.fiador.cpfRg || '';
+    }
+    if (c.fiador.rg === undefined) {
+      c.fiador.rg = '';
+    }
+  }
+
+  // Migrate root vistoria -> vistorias[firstVehUid]
+  c.vistorias = c.vistorias && typeof c.vistorias === 'object' ? { ...c.vistorias } : {};
+  const firstUid = c.veiculos[0]?.uid || 'default';
+  if (c.vistoria && typeof c.vistoria === 'object' && !c.vistorias[firstUid]) {
+    c.vistorias[firstUid] = { ...createDefaultInspection(c.veiculos[0]), ...c.vistoria };
+  }
+  delete c.vistoria;
+
+  // Migrate root devolucao -> devolucoes[firstVehUid]
+  c.devolucoes = c.devolucoes && typeof c.devolucoes === 'object' ? { ...c.devolucoes } : {};
+  if (c.devolucao && typeof c.devolucao === 'object' && !c.devolucoes[firstUid]) {
+    c.devolucoes[firstUid] = { ...c.devolucao };
+  }
+  delete c.devolucao;
+
+  return c;
+}
+
+export function migrateStateV1ToV2(raw) {
+  const data = raw && typeof raw === 'object' ? raw : {};
+  return {
+    version: SCHEMA_VERSION,
+    theme: data.theme || 'dark',
+    lastBackupAt: data.lastBackupAt || null,
+    company: { ...createEmptyCompany(), ...(data.company || {}) },
+    defaults: { ...createDefaultSettings(), ...(data.defaults || {}) },
+    fleet: Array.isArray(data.fleet) ? data.fleet : [],
+    clients: Array.isArray(data.clients) ? data.clients : [],
+    contracts: Array.isArray(data.contracts) ? data.contracts.map(migrateContractV1ToV2) : [],
+    draft: data.draft ? migrateContractV1ToV2(data.draft) : null
+  };
+}
+
+export function hasDraftContent(draft) {
+  if (!draft) return false;
+  if (draft.locataria?.nome?.trim()) return true;
+  if (draft.veiculos?.length > 0) return true;
+  if (draft.condutores?.length > 0) return true;
+  if (draft.vistorias && Object.keys(draft.vistorias).length > 0) return true;
+  return false;
 }
 
 function loadState() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw);
-      return {
-        theme: parsed.theme || 'dark',
-        company: { ...createEmptyCompany(), ...(parsed.company || {}) },
-        defaults: { ...createDefaultSettings(), ...(parsed.defaults || {}) },
-        fleet: Array.isArray(parsed.fleet) ? parsed.fleet : [],
-        clients: Array.isArray(parsed.clients) ? parsed.clients : [],
-        contracts: Array.isArray(parsed.contracts) ? parsed.contracts : [],
-        draft: parsed.draft || null
-      };
+      return migrateStateV1ToV2(JSON.parse(raw));
     }
   } catch (e) {
     console.error('Erro ao carregar localStorage:', e);
   }
-  return {
-    theme: 'dark',
-    company: createEmptyCompany(),
-    defaults: createDefaultSettings(),
-    fleet: [],
-    clients: [],
-    contracts: [],
-    draft: null
-  };
+  return migrateStateV1ToV2({});
 }
 
 let state = loadState();
@@ -297,10 +369,12 @@ export const store = {
 
   // Contracts History
   saveContract(contract) {
+    const migrated = migrateContractV1ToV2(contract);
+    const hasAnyDevolucao = Object.keys(migrated.devolucoes || {}).length > 0;
     const finalContract = {
-      ...contract,
-      id: contract.id || uid('ctr'),
-      status: contract.devolucao ? 'devolvido' : 'ativo',
+      ...migrated,
+      id: migrated.id || uid('ctr'),
+      status: hasAnyDevolucao ? 'devolvido' : 'ativo',
       atualizadoEm: new Date().toISOString()
     };
 
@@ -309,7 +383,6 @@ export const store = {
       state.contracts[idx] = finalContract;
     } else {
       state.contracts.unshift(finalContract);
-      // Increment sequential counter for year
       const match = String(finalContract.numero || '').match(/^(\d+)\/(\d{4})$/);
       if (match) {
         const num = parseInt(match[1], 10);
@@ -321,7 +394,6 @@ export const store = {
       }
     }
 
-    // Auto-save client for future reuse
     if (finalContract.locataria?.nome) {
       this.upsertClient({
         ...finalContract.locataria,
@@ -342,11 +414,13 @@ export const store = {
     persist();
   },
 
-  // Backup / Restore JSON
+  // Backup / Restore JSON (v2 with v1 migration)
   exportBackupJSON() {
+    state.lastBackupAt = new Date().toISOString();
+    persist();
     return JSON.stringify({
-      exportedAt: new Date().toISOString(),
-      version: 1,
+      exportedAt: state.lastBackupAt,
+      version: SCHEMA_VERSION,
       data: state
     }, null, 2);
   },
@@ -357,15 +431,7 @@ export const store = {
     if (!data || typeof data !== 'object') {
       throw new Error('Formato de backup inválido.');
     }
-    state = {
-      theme: data.theme || state.theme,
-      company: { ...createEmptyCompany(), ...(data.company || {}) },
-      defaults: { ...createDefaultSettings(), ...(data.defaults || {}) },
-      fleet: Array.isArray(data.fleet) ? data.fleet : [],
-      clients: Array.isArray(data.clients) ? data.clients : [],
-      contracts: Array.isArray(data.contracts) ? data.contracts : [],
-      draft: data.draft || null
-    };
+    state = migrateStateV1ToV2(data);
     persist();
     document.documentElement.setAttribute('data-theme', state.theme);
     return state;

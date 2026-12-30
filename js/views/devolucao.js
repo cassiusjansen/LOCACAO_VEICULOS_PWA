@@ -1,5 +1,5 @@
 // ============================================================================
-// View: Registro de Devolução (Anexo IV) com Comparação Lado a Lado
+// View: Registro de Devolução (Anexo IV) Multi-Veículo (Schema v2)
 // ============================================================================
 import { store } from '../store.js';
 import { escapeHtml, formatCurrencyBRL, parseNumber, refreshIcons, showToast } from '../utils.js';
@@ -11,29 +11,41 @@ export function renderDevolucaoView(container, contractId, { onBack, onPrint }) 
     return;
   }
 
-  const veh = contract.veiculos?.[0] || {};
-  const vist = contract.vistoria || {};
-  const cond = contract.condicoes || {};
+  if (!contract.devolucoes) contract.devolucoes = {};
+  const veiculos = contract.veiculos?.length ? contract.veiculos : [{ uid: 'default', marcaModelo: 'Veículo', placa: '' }];
+  let activeVehIdx = 0;
 
-  const kmInicial = parseNumber(vist.hodometroKm || veh.kmEntrega);
-  const combInicial = vist.combustivel || 'cheio';
-  const avariasEntrega = (vist.avariasMapa || []).length;
+  const getContext = () => {
+    const veh = veiculos[activeVehIdx] || veiculos[0];
+    const key = veh.uid || 'default';
+    const vist = contract.vistorias?.[key] || {};
+    const cond = contract.condicoes || {};
+    const kmInicial = parseNumber(vist.hodometroKm || veh.kmEntrega);
+    const combInicial = vist.combustivel || 'cheio';
+    const avariasEntrega = (vist.avariasMapa || []).length;
 
-  const dev = contract.devolucao || {
-    dataHora: `${new Date().toISOString().slice(0, 10)} ${new Date().toTimeString().slice(0, 5)}`,
-    local: vist.localVistoria || '',
-    kmFinal: '',
-    combustivelFinal: combInicial,
-    litrosFaltantes: 0,
-    chavesFaltantes: 0,
-    limpeza: 'regular',
-    avariasConstatadas: '',
-    itensFaltantes: '',
-    multasPedagios: '',
-    observacoesLocataria: ''
+    if (!contract.devolucoes[key]) {
+      contract.devolucoes[key] = {
+        dataHora: `${new Date().toISOString().slice(0, 10)} ${new Date().toTimeString().slice(0, 5)}`,
+        local: vist.localVistoria || '',
+        kmFinal: '',
+        combustivelFinal: combInicial,
+        litrosFaltantes: 0,
+        chavesFaltantes: 0,
+        limpeza: 'regular',
+        avariasConstatadas: '',
+        itensFaltantes: '',
+        multasPedagios: '',
+        observacoesLocataria: ''
+      };
+    }
+
+    const dev = contract.devolucoes[key];
+    return { veh, key, vist, cond, kmInicial, combInicial, avariasEntrega, dev };
   };
 
-  const calcResumo = () => {
+  const calcResumo = (ctx) => {
+    const { dev, cond, kmInicial } = ctx;
     const kmFinalNum = parseNumber(dev.kmFinal);
     const kmRodados = kmFinalNum > kmInicial ? kmFinalNum - kmInicial : 0;
     const franquia = cond.kmLivre ? Infinity : parseNumber(cond.franquiaKm);
@@ -47,7 +59,9 @@ export function renderDevolucaoView(container, contractId, { onBack, onPrint }) 
   };
 
   const render = () => {
-    const r = calcResumo();
+    const ctx = getContext();
+    const { veh, cond, kmInicial, combInicial, avariasEntrega, dev } = ctx;
+    const r = calcResumo(ctx);
 
     container.innerHTML = `
       <div class="space-y-6">
@@ -63,6 +77,17 @@ export function renderDevolucaoView(container, contractId, { onBack, onPrint }) 
             <button id="btn-dev-save-print" class="btn btn-primary btn-sm"><i data-lucide="printer" class="w-4 h-4"></i> Salvar e Imprimir Anexo IV</button>
           </div>
         </div>
+
+        ${veiculos.length > 1 ? `
+          <div class="card p-2 flex items-center gap-1 overflow-x-auto">
+            ${veiculos.map((v, i) => `
+              <button type="button" data-dev-veh-idx="${i}" class="nav-tab ${i === activeVehIdx ? 'active' : ''}">
+                <i data-lucide="car" class="w-4 h-4"></i>
+                <span>Veículo ${i + 1}: ${escapeHtml(v.placa || v.marcaModelo)}</span>
+              </button>
+            `).join('')}
+          </div>
+        ` : ''}
 
         <!-- Comparação Entrega vs Devolução -->
         <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -96,7 +121,7 @@ export function renderDevolucaoView(container, contractId, { onBack, onPrint }) 
             </div>
             <div>
               <label class="field-label">Quilometragem final (km)</label>
-              <input name="kmFinal" class="input-field tabular-nums" value="${escapeHtml(dev.kmFinal)}" />
+              <input name="kmFinal" inputmode="numeric" class="input-field tabular-nums" value="${escapeHtml(dev.kmFinal)}" />
             </div>
             <div>
               <label class="field-label">Combustível na devolução</label>
@@ -109,11 +134,11 @@ export function renderDevolucaoView(container, contractId, { onBack, onPrint }) 
 
             <div>
               <label class="field-label">Litros de combustível faltantes (${formatCurrencyBRL(cond.litroCombustivel)}/L)</label>
-              <input name="litrosFaltantes" type="number" step="0.5" min="0" class="input-field tabular-nums" value="${escapeHtml(dev.litrosFaltantes)}" />
+              <input name="litrosFaltantes" type="number" step="0.5" min="0" inputmode="decimal" class="input-field tabular-nums" value="${escapeHtml(dev.litrosFaltantes)}" />
             </div>
             <div>
               <label class="field-label">Chaves não restituídas (${formatCurrencyBRL(cond.copiaChave)}/un)</label>
-              <input name="chavesFaltantes" type="number" min="0" class="input-field tabular-nums" value="${escapeHtml(dev.chavesFaltantes)}" />
+              <input name="chavesFaltantes" type="number" min="0" inputmode="numeric" class="input-field tabular-nums" value="${escapeHtml(dev.chavesFaltantes)}" />
             </div>
             <div class="sm:col-span-2">
               <label class="field-label">Limpeza (Lavagem especial: ${formatCurrencyBRL(cond.lavagemEspecial)})</label>
@@ -155,6 +180,14 @@ export function renderDevolucaoView(container, contractId, { onBack, onPrint }) 
       }
     };
 
+    container.querySelectorAll('[data-dev-veh-idx]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        syncFromForm();
+        activeVehIdx = Number(btn.dataset.devVehIdx);
+        render();
+      });
+    });
+
     container.querySelectorAll('#devolucao-form input, #devolucao-form select').forEach((el) => {
       el.addEventListener('change', () => {
         syncFromForm();
@@ -166,7 +199,7 @@ export function renderDevolucaoView(container, contractId, { onBack, onPrint }) 
 
     container.querySelector('#btn-dev-save-print')?.addEventListener('click', () => {
       syncFromForm();
-      contract.devolucao = { ...dev, resumoCalculado: calcResumo() };
+      dev.resumoCalculado = calcResumo(ctx);
       store.saveContract(contract);
       showToast('Devolução (Anexo IV) salva!', 'success');
       onPrint?.(contract.id, 'anexo4');

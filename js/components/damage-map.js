@@ -13,12 +13,12 @@ export function detectViewFromCoords(x, y) {
   return x < 310 ? 'Dianteira' : 'Traseira';
 }
 
-export function renderDamageMapSVG(markers = [], { interactive = false, svgId = 'damage-map-svg' } = {}) {
-  const markersMarkup = (markers || [])
+export function buildMarkersMarkup(markers = [], interactive = false) {
+  return (markers || [])
     .map((m, idx) => {
       const num = idx + 1;
-      const x = Number(m.x) || 50;
-      const y = Number(m.y) || 50;
+      const x = Number.isFinite(Number(m.x)) ? Number(m.x) : 50;
+      const y = Number.isFinite(Number(m.y)) ? Number(m.y) : 50;
       return `
         <g class="${interactive ? 'damage-marker' : ''}" data-marker-idx="${idx}" transform="translate(${x}, ${y})">
           <circle r="11" fill="#DC2626" stroke="#FFFFFF" stroke-width="2"></circle>
@@ -27,7 +27,17 @@ export function renderDamageMapSVG(markers = [], { interactive = false, svgId = 
       `;
     })
     .join('');
+}
 
+export function updateDamageMapMarkers(svgEl, markers = [], interactive = true) {
+  if (!svgEl) return;
+  const g = svgEl.querySelector(`#${svgEl.id}-markers`);
+  if (g) {
+    g.innerHTML = buildMarkersMarkup(markers, interactive);
+  }
+}
+
+export function renderDamageMapSVG(markers = [], { interactive = false, svgId = 'damage-map-svg' } = {}) {
   return `
     <svg id="${escapeHtml(svgId)}" viewBox="0 0 620 415" xmlns="http://www.w3.org/2000/svg" style="max-width:100%;height:auto;background:#FFFFFF;">
       <!-- 1. Lateral esquerda (motorista) -->
@@ -59,10 +69,8 @@ export function renderDamageMapSVG(markers = [], { interactive = false, svgId = 
       <!-- 3. Vista superior (frente à esquerda) -->
       <g transform="translate(185, 152)" stroke="#111827" stroke-width="1.8" fill="none" stroke-linejoin="round">
         <rect x="8" y="12" width="234" height="94" rx="26" fill="#F8FAFC"/>
-        <!-- Espelhos -->
         <rect x="78" y="4" width="14" height="8" rx="2" fill="#FFFFFF"/>
         <rect x="78" y="106" width="14" height="8" rx="2" fill="#FFFFFF"/>
-        <!-- Para-brisa e vidro traseiro -->
         <path d="M74 22 L100 28 L100 90 L74 96 Z" fill="#FFFFFF"/>
         <path d="M174 28 L196 22 L196 96 L174 90 Z" fill="#FFFFFF"/>
         <rect x="100" y="28" width="74" height="62" fill="#FFFFFF"/>
@@ -72,25 +80,47 @@ export function renderDamageMapSVG(markers = [], { interactive = false, svgId = 
         <text x="125" y="128" text-anchor="middle" stroke="none" fill="#111827" font-size="11.5" font-family="sans-serif">Vista superior (frente à esquerda)</text>
       </g>
 
-      <!-- 4. Dianteira -->
+      <!-- 4. Dianteira (retrovisores, faróis afilados, grade e entrada inferior) -->
       <g transform="translate(100, 298)" stroke="#111827" stroke-width="1.8" fill="none" stroke-linejoin="round">
+        <!-- Retrovisores -->
+        <rect x="12" y="30" width="14" height="8" rx="3" fill="#FFFFFF"/>
+        <rect x="134" y="30" width="14" height="8" rx="3" fill="#FFFFFF"/>
+        <!-- Para-brisa -->
         <path d="M26 42 L44 10 L116 10 L134 42 Z" fill="#FFFFFF"/>
-        <rect x="12" y="40" width="136" height="44" rx="10" fill="#F8FAFC"/>
-        <rect x="20" y="48" width="26" height="12" rx="3" fill="#FFFFFF"/>
-        <rect x="114" y="48" width="26" height="12" rx="3" fill="#FFFFFF"/>
-        <rect x="56" y="54" width="48" height="14" rx="2" fill="#FFFFFF"/>
+        <!-- Carroceria -->
+        <rect x="14" y="40" width="132" height="44" rx="11" fill="#F8FAFC"/>
+        <!-- Faróis afilados -->
+        <path d="M20 50 L46 47 L42 58 L20 56 Z" fill="#FFFFFF"/>
+        <path d="M140 50 L114 47 L118 58 L140 56 Z" fill="#FFFFFF"/>
+        <!-- Grade frontal e entrada inferior -->
+        <rect x="54" y="49" width="52" height="11" rx="3" fill="#FFFFFF"/>
+        <line x1="62" y1="54.5" x2="98" y2="54.5" stroke-width="1.2"/>
+        <rect x="50" y="66" width="60" height="11" rx="3" fill="#FFFFFF"/>
+        <!-- Pneus -->
         <rect x="22" y="84" width="22" height="10" rx="2" fill="#FFFFFF"/>
         <rect x="116" y="84" width="22" height="10" rx="2" fill="#FFFFFF"/>
         <text x="80" y="110" text-anchor="middle" stroke="none" fill="#111827" font-size="11.5" font-family="sans-serif">Dianteira</text>
       </g>
 
-      <!-- 5. Traseira -->
+      <!-- 5. Traseira (retrovisores, lanternas maiores, tampa e limpador traseiro) -->
       <g transform="translate(360, 298)" stroke="#111827" stroke-width="1.8" fill="none" stroke-linejoin="round">
-        <path d="M26 42 L44 10 L116 10 L134 42 Z" fill="#FFFFFF"/>
-        <rect x="12" y="40" width="136" height="44" rx="10" fill="#F8FAFC"/>
-        <rect x="20" y="48" width="26" height="12" rx="3" fill="#FFFFFF"/>
-        <rect x="114" y="48" width="26" height="12" rx="3" fill="#FFFFFF"/>
-        <rect x="56" y="54" width="48" height="14" rx="2" fill="#FFFFFF"/>
+        <!-- Retrovisores -->
+        <rect x="12" y="30" width="14" height="8" rx="3" fill="#FFFFFF"/>
+        <rect x="134" y="30" width="14" height="8" rx="3" fill="#FFFFFF"/>
+        <!-- Vidro traseiro + limpador -->
+        <path d="M28 40 L44 12 L116 12 L132 40 Z" fill="#FFFFFF"/>
+        <line x1="80" y1="36" x2="104" y2="26" stroke-width="1.4"/>
+        <!-- Carroceria -->
+        <rect x="14" y="40" width="132" height="44" rx="10" fill="#F8FAFC"/>
+        <!-- Lanternas traseiras maiores nos cantos -->
+        <rect x="18" y="45" width="30" height="15" rx="3" fill="#FFFFFF"/>
+        <rect x="112" y="45" width="30" height="15" rx="3" fill="#FFFFFF"/>
+        <!-- Linha da tampa do porta-malas e placa -->
+        <line x1="48" y1="42" x2="48" y2="74" stroke-width="1.1"/>
+        <line x1="112" y1="42" x2="112" y2="74" stroke-width="1.1"/>
+        <rect x="60" y="54" width="40" height="14" rx="2" fill="#FFFFFF"/>
+        <line x1="20" y1="74" x2="140" y2="74" stroke-width="1.1"/>
+        <!-- Pneus -->
         <rect x="22" y="84" width="22" height="10" rx="2" fill="#FFFFFF"/>
         <rect x="116" y="84" width="22" height="10" rx="2" fill="#FFFFFF"/>
         <text x="80" y="110" text-anchor="middle" stroke="none" fill="#111827" font-size="11.5" font-family="sans-serif">Traseira</text>
@@ -98,7 +128,7 @@ export function renderDamageMapSVG(markers = [], { interactive = false, svgId = 
 
       <!-- Numbered Damage Markers -->
       <g id="${escapeHtml(svgId)}-markers">
-        ${markersMarkup}
+        ${buildMarkersMarkup(markers, interactive)}
       </g>
     </svg>
   `;
@@ -109,11 +139,27 @@ export function bindDamageMapEvents(svgEl, markers, { onAdd, onMove }) {
 
   let draggingIdx = null;
   let moved = false;
+  let pointerDownPos = null;
 
   const getSvgCoords = (evt) => {
+    const clientX = evt.clientX;
+    const clientY = evt.clientY;
+    try {
+      const ctm = svgEl.getScreenCTM();
+      if (ctm && typeof svgEl.createSVGPoint === 'function') {
+        const pt = svgEl.createSVGPoint();
+        pt.x = clientX;
+        pt.y = clientY;
+        const transformed = pt.matrixTransform(ctm.inverse());
+        return {
+          x: Math.max(12, Math.min(608, Math.round(transformed.x))),
+          y: Math.max(12, Math.min(403, Math.round(transformed.y)))
+        };
+      }
+    } catch (_) {
+      // Fallback below
+    }
     const rect = svgEl.getBoundingClientRect();
-    const clientX = evt.touches ? evt.touches[0].clientX : evt.clientX;
-    const clientY = evt.touches ? evt.touches[0].clientY : evt.clientY;
     const x = Math.round(((clientX - rect.left) / rect.width) * 620);
     const y = Math.round(((clientY - rect.top) / rect.height) * 415);
     return {
@@ -127,9 +173,12 @@ export function bindDamageMapEvents(svgEl, markers, { onAdd, onMove }) {
     if (markerGroup) {
       draggingIdx = parseInt(markerGroup.dataset.markerIdx, 10);
       moved = false;
-      svgEl.setPointerCapture(e.pointerId);
+      pointerDownPos = null;
+      try { svgEl.setPointerCapture(e.pointerId); } catch (_) {}
       e.preventDefault();
+      return;
     }
+    pointerDownPos = { x: e.clientX, y: e.clientY, pointerId: e.pointerId };
   });
 
   svgEl.addEventListener('pointermove', (e) => {
@@ -146,6 +195,12 @@ export function bindDamageMapEvents(svgEl, markers, { onAdd, onMove }) {
     }
   });
 
+  svgEl.addEventListener('pointercancel', () => {
+    draggingIdx = null;
+    moved = false;
+    pointerDownPos = null;
+  });
+
   svgEl.addEventListener('pointerup', (e) => {
     if (draggingIdx !== null) {
       const idx = draggingIdx;
@@ -155,6 +210,11 @@ export function bindDamageMapEvents(svgEl, markers, { onAdd, onMove }) {
       }
       return;
     }
+    if (!pointerDownPos || pointerDownPos.pointerId !== e.pointerId) return;
+    const dist = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
+    pointerDownPos = null;
+    if (dist >= 6) return;
+
     const { x, y } = getSvgCoords(e);
     if (typeof onAdd === 'function') {
       onAdd({

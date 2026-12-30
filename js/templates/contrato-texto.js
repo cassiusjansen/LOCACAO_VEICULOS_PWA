@@ -110,9 +110,9 @@ export function renderClausulasHTML({
   municipioDevolucao = '________________',
   foro = '________________'
 }) {
-  const idade = escapeHtml(idadeMinima || '____');
-  const cnhAnos = escapeHtml(tempoCnhAnos || '____');
-  const diasManut = escapeHtml(prazoManutencaoDias || '____');
+  const idade = escapeHtml((idadeMinima ?? '') !== '' ? idadeMinima : '____');
+  const cnhAnos = escapeHtml((tempoCnhAnos ?? '') !== '' ? tempoCnhAnos : '____');
+  const diasManut = escapeHtml((prazoManutencaoDias ?? '') !== '' ? prazoManutencaoDias : '____');
   const mun = escapeHtml(municipioDevolucao || '________________');
   const com = escapeHtml(foro || '________________');
 

@@ -85,6 +85,15 @@ export function renderFleetView(container) {
       if (gnvFields) gnvFields.classList.toggle('hidden', !e.target.checked);
     });
 
+    container.querySelector('#btn-use-company-owner')?.addEventListener('click', () => {
+      const { company } = store.getState();
+      const nomeInp = container.querySelector('input[name="proprietarioNome"]');
+      const docInp = container.querySelector('input[name="proprietarioDoc"]');
+      if (nomeInp) nomeInp.value = company.nomeEmpresarial || '';
+      if (docInp) docInp.value = company.cnpj || '';
+      showToast('Dados da Locadora preenchidos como proprietário.', 'info');
+    });
+
     container.querySelector('#vehicle-form')?.addEventListener('submit', (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
@@ -199,7 +208,10 @@ function renderVehicleForm(v) {
           <input name="chassi" class="input-field tabular-nums uppercase" value="${escapeHtml(v.chassi)}" />
         </div>
         <div class="sm:col-span-2">
-          <label class="field-label">Proprietário registral</label>
+          <div class="flex items-center justify-between mb-1">
+            <label class="field-label m-0">Proprietário registral</label>
+            <button type="button" id="btn-use-company-owner" class="text-xs font-semibold" style="color: var(--accent);">Usar dados da Locadora</button>
+          </div>
           <input name="proprietarioNome" class="input-field" value="${escapeHtml(v.proprietarioNome)}" />
         </div>
         <div class="sm:col-span-2">
