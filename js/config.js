@@ -3,8 +3,8 @@
 // NUNCA coloque a chave service_role / secret aqui.
 // ============================================================================
 
-export const SUPABASE_URL = 'COLE_AQUI_SUA_URL_DO_SUPABASE';
-export const SUPABASE_ANON_KEY = 'COLE_AQUI_SUA_CHAVE_ANON';
+export const SUPABASE_URL = 'https://yzhbnidtlvxrcgwcwfws.supabase.co';
+export const SUPABASE_ANON_KEY = 'sb_publishable_FlDMs9JqXdJMCfrZyZ21uw_Cujx2yep';
 
 export const isSupabaseConfigured = () =>
   Boolean(
