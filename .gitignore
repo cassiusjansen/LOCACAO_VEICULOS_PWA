@@ -1,0 +1,9 @@
+# Backups locais com dados reais da empresa (NUNCA publicar no GitHub)
+backup-*.json
+*.docx
+
+# Arquivos de sistema / editores
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

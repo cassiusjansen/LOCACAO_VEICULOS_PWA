@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0B0F17" />
+  <meta name="description" content="PWA offline-first para Contrato de Locação de Veículos e Ficha de Vistoria" />
+  <title>Locação &amp; Vistoria Pro</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon-192.svg" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <link rel="stylesheet" href="./css/styles.css" />
+</head>
+<body class="min-h-screen flex flex-col">
+  <!-- Sticky Translucent Header -->
+  <header class="app-header no-print">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="w-9 h-9 rounded-xl flex items-center justify-center shrink-0" style="background: var(--accent-soft); color: var(--accent);">
+          <i data-lucide="car-front" class="w-5 h-5"></i>
+        </div>
+        <div class="min-w-0">
+          <h1 class="text-sm sm:text-base font-bold tracking-tight truncate">Locação &amp; Vistoria Pro</h1>
+          <p id="header-company-name" class="text-xs truncate" style="color: var(--text-muted);">Configure sua Locadora</p>
+        </div>
+      </div>
+
+      <!-- Desktop Navigation -->
+      <nav id="main-nav" class="hidden md:flex items-center gap-1">
+        <button data-nav="history" class="nav-tab"><i data-lucide="file-text" class="w-4 h-4"></i> Contratos</button>
+        <button data-nav="wizard" class="nav-tab"><i data-lucide="file-plus-2" class="w-4 h-4"></i> Novo Contrato</button>
+        <button data-nav="fleet" class="nav-tab"><i data-lucide="car" class="w-4 h-4"></i> Frota</button>
+        <button data-nav="clients" class="nav-tab"><i data-lucide="users" class="w-4 h-4"></i> Clientes</button>
+      </nav>
+
+      <!-- Right Actions: Theme Switcher + Settings -->
+      <div class="flex items-center gap-1.5">
+        <div class="flex items-center p-1 rounded-xl border" style="background: var(--bg-elevated); border-color: var(--border-hairline);" title="Alternar tema">
+          <button data-theme-btn="dark" class="p-1.5 rounded-lg transition" title="Escuro"><i data-lucide="moon" class="w-4 h-4"></i></button>
+          <button data-theme-btn="light" class="p-1.5 rounded-lg transition" title="Claro"><i data-lucide="sun" class="w-4 h-4"></i></button>
+          <button data-theme-btn="sepia" class="p-1.5 rounded-lg transition" title="Sépia"><i data-lucide="book-open" class="w-4 h-4"></i></button>
+        </div>
+        <button data-nav="company" class="btn btn-secondary btn-sm" title="Minha Empresa e Configurações">
+          <i data-lucide="settings" class="w-4 h-4"></i>
+          <span class="hidden sm:inline">Empresa</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Mobile Bottom/Sub Navigation -->
+    <div class="md:hidden border-t overflow-x-auto" style="border-color: var(--border-hairline);">
+      <div class="flex items-center gap-1 px-3 py-2">
+        <button data-nav="history" class="nav-tab text-xs"><i data-lucide="file-text" class="w-3.5 h-3.5"></i> Contratos</button>
+        <button data-nav="wizard" class="nav-tab text-xs"><i data-lucide="file-plus-2" class="w-3.5 h-3.5"></i> Novo</button>
+        <button data-nav="fleet" class="nav-tab text-xs"><i data-lucide="car" class="w-3.5 h-3.5"></i> Frota</button>
+        <button data-nav="clients" class="nav-tab text-xs"><i data-lucide="users" class="w-3.5 h-3.5"></i> Clientes</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main id="app-main" class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 print-only-container"></main>
+
+  <!-- Custom Modal Root -->
+  <div id="modal-root" class="no-print"></div>
+
+  <!-- Toast Root -->
+  <div id="toast-root" class="toast-container no-print"></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
