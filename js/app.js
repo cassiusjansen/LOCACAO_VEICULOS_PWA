@@ -3,6 +3,7 @@
 // ============================================================================
 import { store, createEmptyDraft, hasDraftContent } from './store.js';
 import { refreshIcons, showToast, showModal } from './utils.js';
+import { initSync, onSyncStatusChange, syncNow, getSyncStatus } from './sync.js';
 import { renderCompanyView } from './views/company.js';
 import { renderFleetView } from './views/fleet.js';
 import { renderClientsView } from './views/clients.js';
@@ -222,6 +223,46 @@ document.querySelectorAll('[data-nav]').forEach((btn) => {
 window.addEventListener('online', updateOfflineBadge);
 window.addEventListener('offline', updateOfflineBadge);
 updateOfflineBadge();
+
+// Sync Status Pill in Header
+const syncBtn = document.getElementById('sync-status-btn');
+const syncLabel = document.getElementById('sync-status-label');
+
+onSyncStatusChange((status) => {
+  if (!syncBtn || !syncLabel) return;
+  syncLabel.textContent = status.label;
+  syncBtn.classList.remove('badge-success', 'badge-accent', 'badge-warning', 'badge-danger');
+  if (status.state === 'synced') syncBtn.classList.add('badge-success');
+  else if (status.state === 'pending' || status.state === 'offline') syncBtn.classList.add('badge-warning');
+  else syncBtn.classList.add('badge-accent');
+});
+
+syncBtn?.addEventListener('click', async () => {
+  const st = getSyncStatus();
+  if (!st.configured || !st.loggedIn) {
+    navigate('company');
+    return;
+  }
+  const res = await syncNow({
+    onDataUpdated: () => {
+      const parsed = parseHash();
+      if (parsed && parsed.route !== 'wizard') renderRoute(parsed.route, parsed.params);
+      else updateHeaderCompany();
+    }
+  });
+  if (res?.ok) showToast('Sincronizado com a nuvem!', 'success');
+  else if (res?.error) showToast('Erro ao sincronizar: ' + res.error, 'danger');
+});
+
+initSync({
+  onDataUpdated: () => {
+    updateHeaderCompany();
+    const parsed = parseHash();
+    if (parsed && parsed.route !== 'wizard' && parsed.route !== 'print') {
+      renderRoute(parsed.route, parsed.params);
+    }
+  }
+});
 
 // Service Worker with controlled update prompt
 if ('serviceWorker' in navigator) {

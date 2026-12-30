@@ -1,6 +1,6 @@
 // ============================================================================
-// Offline State & Persistence (localStorage) — Schema v2 + Auto-Migration v1→v2
-// Zero hardcoded company PII
+// Offline State & Persistence (localStorage) — Schema v2 + Sync Queue
+// theme & draft stay strictly local per device. Zero hardcoded company PII.
 // ============================================================================
 import { uid } from './utils.js';
 
@@ -46,6 +46,25 @@ export function createDefaultSettings() {
     viasPadrao: 2,
     vistoriadores: '',
     seqPorAno: {}
+  };
+}
+
+export function createDefaultSyncMeta() {
+  return {
+    locadoraId: null,
+    role: null,
+    lastSyncedAt: null,
+    pending: {
+      settings: false,
+      fleet: [],
+      clients: [],
+      contracts: []
+    },
+    tombstones: {
+      fleet: [],
+      clients: [],
+      contracts: []
+    }
   };
 }
 
@@ -210,28 +229,20 @@ export function migrateContractV1ToV2(contract) {
   if (!contract || typeof contract !== 'object') return contract;
   const c = { ...contract };
 
-  // Ensure veiculos have uid
   c.veiculos = Array.isArray(c.veiculos)
     ? c.veiculos.map((v) => ({ ...v, uid: v.uid || uid('cv') }))
     : [];
 
-  // Ensure condutores have uid
   c.condutores = Array.isArray(c.condutores)
     ? c.condutores.map((d) => ({ ...d, uid: d.uid || uid('drv') }))
     : [];
 
-  // Migrate fiador.cpfRg -> fiador.cpf + fiador.rg
   if (c.fiador) {
     c.fiador = { ...c.fiador };
-    if (c.fiador.cpf === undefined) {
-      c.fiador.cpf = c.fiador.cpfRg || '';
-    }
-    if (c.fiador.rg === undefined) {
-      c.fiador.rg = '';
-    }
+    if (c.fiador.cpf === undefined) c.fiador.cpf = c.fiador.cpfRg || '';
+    if (c.fiador.rg === undefined) c.fiador.rg = '';
   }
 
-  // Migrate root vistoria -> vistorias[firstVehUid]
   c.vistorias = c.vistorias && typeof c.vistorias === 'object' ? { ...c.vistorias } : {};
   const firstUid = c.veiculos[0]?.uid || 'default';
   if (c.vistoria && typeof c.vistoria === 'object' && !c.vistorias[firstUid]) {
@@ -239,7 +250,6 @@ export function migrateContractV1ToV2(contract) {
   }
   delete c.vistoria;
 
-  // Migrate root devolucao -> devolucoes[firstVehUid]
   c.devolucoes = c.devolucoes && typeof c.devolucoes === 'object' ? { ...c.devolucoes } : {};
   if (c.devolucao && typeof c.devolucao === 'object' && !c.devolucoes[firstUid]) {
     c.devolucoes[firstUid] = { ...c.devolucao };
@@ -247,6 +257,27 @@ export function migrateContractV1ToV2(contract) {
   delete c.devolucao;
 
   return c;
+}
+
+function normalizeSyncMeta(rawMeta) {
+  const base = createDefaultSyncMeta();
+  if (!rawMeta || typeof rawMeta !== 'object') return base;
+  return {
+    locadoraId: rawMeta.locadoraId || null,
+    role: rawMeta.role || null,
+    lastSyncedAt: rawMeta.lastSyncedAt || null,
+    pending: {
+      settings: Boolean(rawMeta.pending?.settings),
+      fleet: Array.isArray(rawMeta.pending?.fleet) ? [...new Set(rawMeta.pending.fleet)] : [],
+      clients: Array.isArray(rawMeta.pending?.clients) ? [...new Set(rawMeta.pending.clients)] : [],
+      contracts: Array.isArray(rawMeta.pending?.contracts) ? [...new Set(rawMeta.pending.contracts)] : []
+    },
+    tombstones: {
+      fleet: Array.isArray(rawMeta.tombstones?.fleet) ? [...new Set(rawMeta.tombstones.fleet)] : [],
+      clients: Array.isArray(rawMeta.tombstones?.clients) ? [...new Set(rawMeta.tombstones.clients)] : [],
+      contracts: Array.isArray(rawMeta.tombstones?.contracts) ? [...new Set(rawMeta.tombstones.contracts)] : []
+    }
+  };
 }
 
 export function migrateStateV1ToV2(raw) {
@@ -260,7 +291,8 @@ export function migrateStateV1ToV2(raw) {
     fleet: Array.isArray(data.fleet) ? data.fleet : [],
     clients: Array.isArray(data.clients) ? data.clients : [],
     contracts: Array.isArray(data.contracts) ? data.contracts.map(migrateContractV1ToV2) : [],
-    draft: data.draft ? migrateContractV1ToV2(data.draft) : null
+    draft: data.draft ? migrateContractV1ToV2(data.draft) : null,
+    syncMeta: normalizeSyncMeta(data.syncMeta)
   };
 }
 
@@ -276,9 +308,7 @@ export function hasDraftContent(draft) {
 function loadState() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      return migrateStateV1ToV2(JSON.parse(raw));
-    }
+    if (raw) return migrateStateV1ToV2(JSON.parse(raw));
   } catch (e) {
     console.error('Erro ao carregar localStorage:', e);
   }
@@ -286,6 +316,7 @@ function loadState() {
 }
 
 let state = loadState();
+const mutationListeners = new Set();
 
 function persist() {
   try {
@@ -295,11 +326,32 @@ function persist() {
   }
 }
 
+function notifyMutation() {
+  mutationListeners.forEach((fn) => {
+    try { fn(); } catch (_) {}
+  });
+}
+
+function addUnique(arr, id) {
+  if (id && !arr.includes(id)) arr.push(id);
+}
+
+function removeItem(arr, id) {
+  const idx = arr.indexOf(id);
+  if (idx >= 0) arr.splice(idx, 1);
+}
+
 export const store = {
   getState: () => state,
 
+  onMutation(fn) {
+    mutationListeners.add(fn);
+    return () => mutationListeners.delete(fn);
+  },
+
   isCompanyConfigured: () => Boolean(state.company.nomeEmpresarial && state.company.cnpj),
 
+  // Theme stays strictly local (never synced)
   setTheme(theme) {
     state.theme = theme;
     persist();
@@ -311,7 +363,9 @@ export const store = {
     if (defaultsData) {
       state.defaults = { ...state.defaults, ...defaultsData };
     }
+    state.syncMeta.pending.settings = true;
     persist();
+    notifyMutation();
   },
 
   // Fleet CRUD
@@ -320,13 +374,19 @@ export const store = {
     const idx = state.fleet.findIndex((x) => x.id === v.id);
     if (idx >= 0) state.fleet[idx] = v;
     else state.fleet.unshift(v);
+    removeItem(state.syncMeta.tombstones.fleet, v.id);
+    addUnique(state.syncMeta.pending.fleet, v.id);
     persist();
+    notifyMutation();
     return v;
   },
 
   deleteVehicle(id) {
     state.fleet = state.fleet.filter((x) => x.id !== id);
+    addUnique(state.syncMeta.tombstones.fleet, id);
+    addUnique(state.syncMeta.pending.fleet, id);
     persist();
+    notifyMutation();
   },
 
   // Clients CRUD
@@ -336,18 +396,29 @@ export const store = {
     const idx = state.clients.findIndex(
       (x) => x.id === c.id || (c.cpfCnpj && x.cpfCnpj && x.cpfCnpj === c.cpfCnpj)
     );
-    if (idx >= 0) state.clients[idx] = { ...state.clients[idx], ...c, id: state.clients[idx].id };
-    else state.clients.unshift(c);
+    let finalId = c.id;
+    if (idx >= 0) {
+      finalId = state.clients[idx].id;
+      state.clients[idx] = { ...state.clients[idx], ...c, id: finalId };
+    } else {
+      state.clients.unshift(c);
+    }
+    removeItem(state.syncMeta.tombstones.clients, finalId);
+    addUnique(state.syncMeta.pending.clients, finalId);
     persist();
-    return c;
+    notifyMutation();
+    return state.clients.find((x) => x.id === finalId);
   },
 
   deleteClient(id) {
     state.clients = state.clients.filter((x) => x.id !== id);
+    addUnique(state.syncMeta.tombstones.clients, id);
+    addUnique(state.syncMeta.pending.clients, id);
     persist();
+    notifyMutation();
   },
 
-  // Draft auto-save
+  // Draft stays strictly local (never synced)
   getDraft() {
     if (!state.draft) {
       state.draft = createEmptyDraft(state.defaults);
@@ -390,18 +461,24 @@ export const store = {
         const prev = state.defaults.seqPorAno?.[ano] || 0;
         if (num > prev) {
           state.defaults.seqPorAno = { ...(state.defaults.seqPorAno || {}), [ano]: num };
+          state.syncMeta.pending.settings = true;
         }
       }
     }
+
+    removeItem(state.syncMeta.tombstones.contracts, finalContract.id);
+    addUnique(state.syncMeta.pending.contracts, finalContract.id);
 
     if (finalContract.locataria?.nome) {
       this.upsertClient({
         ...finalContract.locataria,
         condutoresSalvos: finalContract.condutores || []
       });
+    } else {
+      persist();
+      notifyMutation();
     }
 
-    persist();
     return finalContract;
   },
 
@@ -411,6 +488,84 @@ export const store = {
 
   deleteContract(id) {
     state.contracts = state.contracts.filter((x) => x.id !== id);
+    addUnique(state.syncMeta.tombstones.contracts, id);
+    addUnique(state.syncMeta.pending.contracts, id);
+    persist();
+    notifyMutation();
+  },
+
+  // ---------------- Sync Helpers (do NOT re-mark pending) ----------------
+  getSyncMeta: () => state.syncMeta,
+
+  updateSyncMeta(patch) {
+    state.syncMeta = normalizeSyncMeta({ ...state.syncMeta, ...patch });
+    persist();
+  },
+
+  getPendingCount() {
+    const p = state.syncMeta.pending;
+    return (p.settings ? 1 : 0) + p.fleet.length + p.clients.length + p.contracts.length;
+  },
+
+  clearPendingSettings() {
+    state.syncMeta.pending.settings = false;
+    persist();
+  },
+
+  clearPendingItem(collection, id) {
+    removeItem(state.syncMeta.pending[collection], id);
+    removeItem(state.syncMeta.tombstones[collection], id);
+    persist();
+  },
+
+  markAllPending() {
+    state.syncMeta.pending.settings = true;
+    state.fleet.forEach((v) => addUnique(state.syncMeta.pending.fleet, v.id));
+    state.clients.forEach((c) => addUnique(state.syncMeta.pending.clients, c.id));
+    state.contracts.forEach((c) => addUnique(state.syncMeta.pending.contracts, c.id));
+    persist();
+  },
+
+  applyRemoteBatch({ settingsRow, fleetRows = [], clientRows = [], contractRows = [], maxUpdatedAt }) {
+    const p = state.syncMeta.pending;
+
+    if (settingsRow && !p.settings) {
+      if (settingsRow.company && Object.keys(settingsRow.company).length > 0) {
+        state.company = { ...createEmptyCompany(), ...settingsRow.company };
+      }
+      if (settingsRow.defaults && Object.keys(settingsRow.defaults).length > 0) {
+        state.defaults = { ...createDefaultSettings(), ...settingsRow.defaults };
+      }
+    }
+
+    const mergeCollection = (colName, rows, transform) => {
+      const pendingSet = new Set(p[colName]);
+      rows.forEach((row) => {
+        if (pendingSet.has(row.id)) return;
+        if (row.deleted_at) {
+          state[colName] = state[colName].filter((x) => x.id !== row.id);
+        } else {
+          const item = transform ? transform({ ...(row.data || {}), id: row.id }) : { ...(row.data || {}), id: row.id };
+          const idx = state[colName].findIndex((x) => x.id === row.id);
+          if (idx >= 0) state[colName][idx] = item;
+          else state[colName].unshift(item);
+        }
+      });
+    };
+
+    mergeCollection('fleet', fleetRows);
+    mergeCollection('clients', clientRows);
+    mergeCollection('contracts', contractRows, migrateContractV1ToV2);
+
+    if (maxUpdatedAt) {
+      state.syncMeta.lastSyncedAt = maxUpdatedAt;
+    }
+    persist();
+  },
+
+  clearLocalData() {
+    const currentTheme = state.theme;
+    state = migrateStateV1ToV2({ theme: currentTheme });
     persist();
   },
 
@@ -421,18 +576,36 @@ export const store = {
     return JSON.stringify({
       exportedAt: state.lastBackupAt,
       version: SCHEMA_VERSION,
-      data: state
+      data: {
+        theme: state.theme,
+        lastBackupAt: state.lastBackupAt,
+        company: state.company,
+        defaults: state.defaults,
+        fleet: state.fleet,
+        clients: state.clients,
+        contracts: state.contracts,
+        draft: state.draft
+      }
     }, null, 2);
   },
 
-  importBackupJSON(jsonString) {
+  importBackupJSON(jsonString, { markPending = false } = {}) {
     const parsed = JSON.parse(jsonString);
     const data = parsed.data || parsed;
     if (!data || typeof data !== 'object') {
       throw new Error('Formato de backup inválido.');
     }
+    const prevSyncMeta = state.syncMeta;
     state = migrateStateV1ToV2(data);
-    persist();
+    state.syncMeta = normalizeSyncMeta({
+      ...prevSyncMeta,
+      lastSyncedAt: prevSyncMeta.lastSyncedAt
+    });
+    if (markPending) {
+      this.markAllPending();
+    } else {
+      persist();
+    }
     document.documentElement.setAttribute('data-theme', state.theme);
     return state;
   }

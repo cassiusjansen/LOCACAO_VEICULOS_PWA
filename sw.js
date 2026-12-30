@@ -1,4 +1,4 @@
-const CACHE_NAME = 'locacao-pwa-v3';
+const CACHE_NAME = 'locacao-pwa-v4';
 
 const APP_ASSETS = [
   './',
@@ -6,13 +6,16 @@ const APP_ASSETS = [
   './manifest.json',
   './vendor/tailwind.css',
   './vendor/lucide.min.js',
+  './vendor/supabase.min.js',
   './css/styles.css',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-192.svg',
   './icons/icon-512.svg',
   './js/app.js',
+  './js/config.js',
   './js/store.js',
+  './js/sync.js',
   './js/utils.js',
   './js/templates/contrato-texto.js',
   './js/components/damage-map.js',
@@ -23,6 +26,14 @@ const APP_ASSETS = [
   './js/views/history.js',
   './js/views/devolucao.js',
   './js/views/print-preview.js'
+];
+
+const SUPABASE_API_PATHS = [
+  '/rest/v1/',
+  '/auth/v1/',
+  '/storage/v1/',
+  '/realtime/v1/',
+  '/functions/v1/'
 ];
 
 self.addEventListener('install', (event) => {
@@ -52,9 +63,12 @@ self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
 
   const url = new URL(event.request.url);
-  const isSameOrigin = url.origin === self.location.origin;
+
+  // Bypass obrigatório: nunca cachear requisições cross-origin nem APIs do Supabase
+  if (url.origin !== self.location.origin) return;
+  if (SUPABASE_API_PATHS.some((p) => url.pathname.includes(p))) return;
+
   const isCoreCode =
-    isSameOrigin &&
     (event.request.mode === 'navigate' ||
       url.pathname.endsWith('.html') ||
       url.pathname.endsWith('.js') ||
@@ -62,7 +76,7 @@ self.addEventListener('fetch', (event) => {
     !url.pathname.includes('/vendor/');
 
   if (isCoreCode) {
-    // Network-first with cache fallback for HTML, JS, CSS
+    // Network-first com fallback para cache (HTML, JS, CSS)
     event.respondWith(
       fetch(event.request)
         .then((response) => {
@@ -83,13 +97,13 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Cache-first for vendor assets, icons, manifest
+  // Cache-first para vendor, ícones e manifest
   event.respondWith(
     caches.match(event.request).then((cached) => {
       if (cached) return cached;
       return fetch(event.request)
         .then((response) => {
-          if (response && response.status === 200 && isSameOrigin) {
+          if (response && response.status === 200) {
             const clone = response.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone).catch(() => {}));
           }

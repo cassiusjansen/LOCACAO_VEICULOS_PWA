@@ -14,6 +14,7 @@
   <link rel="stylesheet" href="./vendor/tailwind.css" />
   <link rel="stylesheet" href="./css/styles.css" />
   <script src="./vendor/lucide.min.js" defer></script>
+  <script src="./vendor/supabase.min.js" defer></script>
 </head>
 <body class="min-h-screen flex flex-col">
   <!-- Sticky Translucent Header -->
@@ -42,8 +43,12 @@
         <button data-nav="clients" class="nav-tab"><i data-lucide="users" class="w-4 h-4"></i> Clientes</button>
       </nav>
 
-      <!-- Right Actions: Theme Switcher + Settings -->
+      <!-- Right Actions: Sync Status + Theme Switcher + Settings -->
       <div class="flex items-center gap-1.5">
+        <button id="sync-status-btn" class="badge badge-accent cursor-pointer" title="Status da sincronização em nuvem">
+          <i data-lucide="hard-drive" class="w-3.5 h-3.5"></i>
+          <span id="sync-status-label">Só local</span>
+        </button>
         <div class="flex items-center p-1 rounded-xl border" style="background: var(--bg-elevated); border-color: var(--border-hairline);" role="group" aria-label="Seletor de tema">
           <button data-theme-btn="dark" class="p-1.5 rounded-lg transition" aria-label="Tema escuro" aria-pressed="false" title="Escuro"><i data-lucide="moon" class="w-4 h-4"></i></button>
           <button data-theme-btn="light" class="p-1.5 rounded-lg transition" aria-label="Tema claro" aria-pressed="false" title="Claro"><i data-lucide="sun" class="w-4 h-4"></i></button>
